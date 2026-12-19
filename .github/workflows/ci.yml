@@ -91,13 +91,16 @@ jobs:
             glycin-loaders \
             gstreamer1-devel \
             gstreamer1-plugin-gtk4 \
+            gstreamer1-plugins-base \
             gstreamer1-plugins-good \
             gtk4-devel \
+            mesa-dri-drivers \
             pkgconf-pkg-config \
             python3-rpm \
             rpm-build \
             rust \
-            rustfmt
+            rustfmt \
+            weston
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,6 +146,11 @@ jobs:
           install -d -m 700 "$XDG_RUNTIME_DIR"
           dbus-run-session -- cargo test --locked
 
+      - name: Run ignored Wayland tests
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: dbus-run-session -- bash .github/scripts/run-wayland-tests.sh --headless
+
       - name: Build release binary
         run: cargo build --release --locked
 
@@ -151,61 +159,3 @@ jobs:
         continue-on-error: true
         run: sccache --show-stats
 
-  wayland-tests:
-    name: Wayland integration tests
-    needs: changes
-    if: >-
-      always() &&
-      (needs.changes.result != 'success' || needs.changes.outputs.run_checks == 'true')
-    runs-on: ubuntu-24.04
-    container: fedora:44
-    timeout-minutes: 30
-    env:
-      CARGO_TERM_COLOR: always
-      LIBGL_ALWAYS_SOFTWARE: "1"
-      XDG_RUNTIME_DIR: /tmp/open-mpv-runtime
-
-    steps:
-      - name: Install Fedora dependencies
-        run: |
-          dnf --setopt=install_weak_deps=False -y install \
-            ImageMagick \
-            cargo \
-            dbus-daemon \
-            gcc \
-            git \
-            glycin-devel \
-            glycin-loaders \
-            gstreamer1-devel \
-            gstreamer1-plugin-gtk4 \
-            gstreamer1-plugins-base \
-            gstreamer1-plugins-good \
-            gtk4-devel \
-            mesa-dri-drivers \
-            pkgconf-pkg-config \
-            rust \
-            weston
-
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Configure compiler cache
-        id: sccache
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          disable_annotations: true
-          version: v0.17.0
-
-      - name: Enable compiler cache
-        if: steps.sccache.outcome == 'success'
-        run: |
-          echo 'CARGO_INCREMENTAL=0' >> "$GITHUB_ENV"
-          echo 'RUSTC_WRAPPER=sccache' >> "$GITHUB_ENV"
-          echo 'SCCACHE_GHA_ENABLED=true' >> "$GITHUB_ENV"
-          echo 'SCCACHE_IGNORE_SERVER_IO_ERROR=1' >> "$GITHUB_ENV"
-
-      - name: Run ignored Wayland tests
-        run: |
-          install -d -m 700 "$XDG_RUNTIME_DIR"
-          dbus-run-session -- bash .github/scripts/run-wayland-tests.sh --headless

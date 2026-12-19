@@ -118,11 +118,29 @@ if [ "$INCLUDE_STRESS" -eq 1 ]; then
   )
 fi
 
+# Build the test binary once so we do not invoke cargo 29 times.
+TEST_BIN=$(cargo test --locked --no-run --message-format=json \
+  | python3 -c '
+import json, sys
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if msg.get("reason") == "compiler-artifact" and msg.get("profile", {}).get("test") and msg.get("executable"):
+        print(msg["executable"])
+        break
+')
+if [ -z "$TEST_BIN" ] || [ ! -x "$TEST_BIN" ]; then
+  echo "error: could not locate compiled test binary" >&2
+  exit 1
+fi
+
 PASSED=0
 FAILED=()
 for test_name in "${TESTS[@]}"; do
   echo "==> Running $test_name"
-  if timeout 60 cargo test --locked -- --ignored --exact "$test_name" --test-threads=1; then
+  if timeout 60 "$TEST_BIN" --ignored --exact "$test_name" --test-threads=1; then
     PASSED=$((PASSED + 1))
   else
     FAILED+=("$test_name")
