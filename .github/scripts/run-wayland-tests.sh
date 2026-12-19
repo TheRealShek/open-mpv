@@ -95,7 +95,6 @@ TESTS=(
   window::decode_tests::external_image_edits_refresh_current_and_cached_contents
   window::decode_tests::external_moves_retain_one_static_image_and_disable_source_actions
   window::decode_tests::failed_video_trash_recovers_controls_without_touching_newer_media
-  window::decode_tests::failed_video_trash_restores_real_pipeline_position_and_state
   window::decode_tests::folder_cleanup_rejects_late_decodes_and_preserves_operations
   window::decode_tests::folder_replacement_releases_cached_images
   window::decode_tests::pending_rename_survives_deletion_and_a_second_rename
@@ -112,6 +111,7 @@ if [ "$INCLUDE_STRESS" -eq 1 ]; then
   # Timing-sensitive, memory-PSS, and non-root-only tests run opt-in.
   TESTS+=(
     window::tests::subtitle_drop_validation_and_lifecycle
+    window::decode_tests::failed_video_trash_restores_real_pipeline_position_and_state
     window::decode_tests::cached_navigation_presentation_latency
     window::decode_tests::large_folder_open_stays_responsive_and_latest_request_wins
     window::decode_tests::rotate_save_and_trash_undo_reload_after_cache_cleanup
