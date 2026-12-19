@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           open-mpv
-Version:        1.0.1
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Minimalist local photo and video viewer
 License:        MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND ISC AND MPL-2.0 AND Unicode-3.0
@@ -78,6 +78,9 @@ XDG_RUNTIME_DIR=%{_builddir}/open-mpv-runtime \
 %{_datadir}/metainfo/io.github.TheRealShek.OpenMpv.metainfo.xml
 
 %changelog
+* Sat Dec 19 2026 therealshek <TheRealShek@users.noreply.github.com> - 1.1.0-1
+- More accessible controls, safer file operations and more reliable playback
+
 * Thu Oct 15 2026 therealshek <TheRealShek@users.noreply.github.com> - 1.0.1-1
 - Consistent monochrome Lucide controls across desktop themes
 
