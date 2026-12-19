@@ -5,7 +5,7 @@
 //! window supplies destination tokens and presents completed results.
 
 mod scheduler;
-pub use scheduler::{Interest, Scheduler};
+pub(crate) use scheduler::{Interest, Scheduler};
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -13,14 +13,13 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gtk4::gdk;
-use gtk4::gio;
+use gtk4::{gdk, gio};
 
 /// Longest edge we ask glycin to re-render an SVG at while zooming;
 /// bounds memory for pathological zoom levels.
-pub const SVG_RENDER_MAX: u32 = 4096;
+pub(crate) const SVG_RENDER_MAX: u32 = 4096;
 
-pub enum Decoded {
+pub(crate) enum Decoded {
     Static {
         texture: gdk::Texture,
         bytes: usize,
@@ -43,7 +42,7 @@ pub enum Decoded {
 }
 
 #[derive(Debug)]
-pub enum DecodeError {
+pub(crate) enum DecodeError {
     Load(Box<glycin::ErrorCtx>),
     FirstFrame(Box<glycin::ErrorCtx>),
 }
@@ -66,7 +65,7 @@ impl std::error::Error for DecodeError {
 }
 
 impl Decoded {
-    pub fn first_texture(&self) -> gdk::Texture {
+    pub(crate) fn first_texture(&self) -> gdk::Texture {
         match self {
             Decoded::Static { texture, .. } => texture.clone(),
             Decoded::Animated { first, .. } => first.clone(),
@@ -75,7 +74,7 @@ impl Decoded {
     }
 }
 
-pub async fn decode(
+pub(crate) async fn decode(
     path: &Path,
     cancellable: &gio::Cancellable,
 ) -> Result<(Rc<Decoded>, String), DecodeError> {
@@ -145,7 +144,7 @@ fn frame_bytes(decoded: &Decoded) -> usize {
 /// way it would with a count-only cap. Pin changes and insertions enforce both
 /// limits without evicting the foreground entry. Speculative entries, including
 /// the newest, must fit the extra-memory budget; zero retains no neighbors.
-pub struct Cache {
+pub(crate) struct Cache {
     cap: usize,
     budget_bytes: usize,
     entries: RefCell<VecDeque<Entry>>,
@@ -166,7 +165,7 @@ struct Entry {
 
 impl Cache {
     /// Reserve at least one entry for the foreground image.
-    pub fn new(cap: usize, budget_bytes: usize) -> Cache {
+    pub(crate) fn new(cap: usize, budget_bytes: usize) -> Cache {
         Cache {
             cap: cap.max(1),
             budget_bytes,
@@ -176,36 +175,36 @@ impl Cache {
     }
 
     /// Mark `path` as the image on screen (see `pinned`).
-    pub fn pin(&self, path: &Path) {
+    pub(crate) fn pin(&self, path: &Path) {
         *self.pinned.borrow_mut() = Some(path.to_path_buf());
         self.evict(&mut self.entries.borrow_mut());
     }
 
-    pub fn get(&self, path: &Path) -> Option<(Rc<Decoded>, String)> {
+    pub(crate) fn get(&self, path: &Path) -> Option<(Rc<Decoded>, String)> {
         let mut entries = self.entries.borrow_mut();
-        let pos = entries.iter().position(|e| e.path == path)?;
-        let entry = entries.remove(pos).unwrap();
+        let index = entries.iter().position(|entry| entry.path == path)?;
+        let entry = entries.remove(index)?;
         let result = (entry.decoded.clone(), entry.mime.clone());
         entries.push_front(entry);
         Some(result)
     }
 
-    pub fn contains(&self, path: &Path) -> bool {
-        self.entries.borrow().iter().any(|e| e.path == path)
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        self.entries.borrow().iter().any(|entry| entry.path == path)
     }
 
     /// Insert a foreground result only after the caller validates its generation.
-    pub fn put_foreground(&self, path: PathBuf, decoded: Rc<Decoded>, mime: String) {
+    pub(crate) fn put_foreground(&self, path: PathBuf, decoded: Rc<Decoded>, mime: String) {
         self.pin(&path);
         self.put_neighbor(path, decoded, mime);
     }
 
     /// Speculative results receive no exemption from the neighbor budget.
-    pub fn put_neighbor(&self, path: PathBuf, decoded: Rc<Decoded>, mime: String) {
+    pub(crate) fn put_neighbor(&self, path: PathBuf, decoded: Rc<Decoded>, mime: String) {
         let bytes = frame_bytes(&decoded);
         let mut entries = self.entries.borrow_mut();
-        if let Some(pos) = entries.iter().position(|e| e.path == path) {
-            entries.remove(pos);
+        if let Some(index) = entries.iter().position(|entry| entry.path == path) {
+            entries.remove(index);
         }
         entries.push_front(Entry {
             path,
@@ -218,25 +217,28 @@ impl Cache {
 
     fn evict(&self, entries: &mut VecDeque<Entry>) {
         let pinned = self.pinned.borrow();
-        let is_pinned = |e: &Entry| Some(e.path.as_path()) == pinned.as_deref();
+        let is_pinned = |entry: &Entry| Some(entry.path.as_path()) == pinned.as_deref();
         loop {
             // Recompute after each eviction: subtracting from a saturated total
             // could undercount the remaining entries. Overflow is over-budget.
-            let total = entries
-                .iter()
-                .filter(|e| !is_pinned(e))
-                .try_fold(0usize, |total, e| total.checked_add(e.bytes));
-            let has_neighbors = entries.iter().any(|e| !is_pinned(e));
+            let mut has_neighbors = false;
+            let mut total = Some(0usize);
+            for entry in entries.iter().filter(|entry| !is_pinned(entry)) {
+                has_neighbors = true;
+                total = total.and_then(|sum| sum.checked_add(entry.bytes));
+            }
             if entries.len() <= self.cap
-                && total.is_some_and(|total| total <= self.budget_bytes)
+                && total.is_some_and(|sum| sum <= self.budget_bytes)
                 && (self.budget_bytes != 0 || !has_neighbors)
             {
                 break;
             }
-            let Some(pos) = entries.iter().rposition(|e| !is_pinned(e)) else {
+            let Some(index) = entries.iter().rposition(|entry| !is_pinned(entry)) else {
                 break;
             };
-            let evicted = entries.remove(pos).unwrap();
+            let Some(evicted) = entries.remove(index) else {
+                break;
+            };
             crate::applog!(
                 "cache: evicted {} ({:.1} MB, budget {:.0} MB)",
                 evicted.path.display(),
@@ -249,7 +251,7 @@ impl Cache {
     /// Keep only direct children of the selected folder. `None` releases all
     /// cached storage when the Viewer has no displayed media. Callers must
     /// cancel obsolete decode demand before pruning its completed results.
-    pub fn retain_folder(&self, directory: Option<&Path>) {
+    pub(crate) fn retain_folder(&self, directory: Option<&Path>) {
         let belongs = |path: &Path| directory.is_some() && path.parent() == directory;
         self.entries
             .borrow_mut()
@@ -261,10 +263,10 @@ impl Cache {
     }
 
     /// Drop a path after an application-owned or externally observed file change.
-    pub fn invalidate(&self, path: &Path) {
+    pub(crate) fn invalidate(&self, path: &Path) {
         let mut entries = self.entries.borrow_mut();
-        if let Some(pos) = entries.iter().position(|e| e.path == path) {
-            entries.remove(pos);
+        if let Some(index) = entries.iter().position(|entry| entry.path == path) {
+            entries.remove(index);
         }
     }
 }

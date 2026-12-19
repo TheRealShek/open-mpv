@@ -4,46 +4,26 @@ use super::*;
 
 impl App {
     /// Assemble the single Workspace and wire widget adapters to typed actions.
-    pub fn new(gtk_app: &gtk::Application, cfg: Config) -> Rc<App> {
+    pub(crate) fn new(gtk_app: &gtk::Application, config: Config) -> Rc<App> {
         let win = gtk::ApplicationWindow::builder()
             .application(gtk_app)
             .title("open-mpv")
             .decorated(false)
             .build();
 
-        apply_css(&cfg.background);
+        apply_css(&config.background);
         register_icons(&WidgetExt::display(&win));
 
         let view = ImageView::default();
         view.set_focusable(true);
         view.set_accessible_role(gtk::AccessibleRole::Group);
         view.update_property(&[gtk::accessible::Property::Label("Media viewer")]);
-        view.set_default_fit_actual(cfg.fit == FitMode::Actual);
+        view.set_default_fit_actual(config.fit == FitMode::Actual);
 
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&view));
 
-        // Empty / error state (FR-1.4/1.5). These are real buttons rather
-        // than a clickable label, so both choices have distinct accessible
-        // names and normal keyboard focus.
-        let status = gtk::Label::new(Some("Open a file or folder…"));
-        status.set_wrap(true);
-        status.set_justify(gtk::Justification::Center);
-        status.add_css_class("status");
-        let open_file_btn = gtk::Button::with_label("Open File…");
-        open_file_btn.set_action_name(Some(&Action::OpenFile.detailed_name()));
-        let open_folder_btn = gtk::Button::with_label("Open Folder…");
-        open_folder_btn.set_action_name(Some(&Action::OpenFolder.detailed_name()));
-        let status_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        status_actions.set_halign(gtk::Align::Center);
-        status_actions.add_css_class("status-actions");
-        status_actions.append(&open_file_btn);
-        status_actions.append(&open_folder_btn);
-        let status_area = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        status_area.set_halign(gtk::Align::Center);
-        status_area.set_valign(gtk::Align::Center);
-        status_area.append(&status);
-        status_area.append(&status_actions);
+        let (status_area, status) = build_status_area();
         overlay.add_overlay(&status_area);
 
         // Navigation arrows (FR-3.1).
@@ -64,43 +44,10 @@ impl App {
         next_btn.set_valign(gtk::Align::Center);
         overlay.add_overlay(&next_btn);
 
-        // Information belongs apart from actions: the filename and folder
-        // position form a quiet top-left pill (FR-3.4, FR-6.2).
-        let info_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        info_bar.add_css_class("osd-surface");
-        info_bar.add_css_class("info-bar");
-        info_bar.set_halign(gtk::Align::Start);
-        info_bar.set_valign(gtk::Align::Start);
-        info_bar.set_visible(false);
-        let name_label = gtk::Label::new(None);
-        name_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        name_label.set_max_width_chars(28);
-        info_bar.append(&name_label);
-        let pos_label = gtk::Label::new(None);
-        pos_label.add_css_class("position");
-        info_bar.append(&pos_label);
+        let (info_bar, name_label, pos_label) = build_info_bar();
         overlay.add_overlay(&info_bar);
 
-        // Window controls stay together in the opposite corner rather
-        // than competing with media actions in the bottom bar (FR-6.3/6.7).
-        let window_controls = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        window_controls.add_css_class("osd-surface");
-        window_controls.add_css_class("window-controls");
-        window_controls.set_halign(gtk::Align::End);
-        window_controls.set_valign(gtk::Align::Start);
-        let fullscreen_btn = bar_button(
-            "open-mpv-view-fullscreen-symbolic",
-            &Action::Fullscreen.detailed_name(),
-            "Fullscreen",
-        );
-        window_controls.append(&fullscreen_btn);
-        // Close button (FR-6.7).
-        let close_btn = bar_button(
-            "open-mpv-window-close-symbolic",
-            &Action::Close.detailed_name(),
-            "Close",
-        );
-        window_controls.append(&close_btn);
+        let window_controls = build_window_controls();
         overlay.add_overlay(&window_controls);
 
         // Bottom media controls (FR-6.2). Photo and video actions occupy
@@ -176,35 +123,7 @@ impl App {
         transport.set_visible(false);
         normal_controls.append(&transport);
 
-        let photo_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let rotate_ccw = bar_button(
-            "open-mpv-object-rotate-left-symbolic",
-            &Action::RotateCounterclockwise.detailed_name(),
-            "Rotate left",
-        );
-        let rotate_cw = bar_button(
-            "open-mpv-object-rotate-right-symbolic",
-            &Action::RotateClockwise.detailed_name(),
-            "Rotate right",
-        );
-        photo_controls.append(&rotate_ccw);
-        photo_controls.append(&rotate_cw);
-        let markup_btn = bar_button(
-            "open-mpv-document-edit-symbolic",
-            &Action::Markup.detailed_name(),
-            "Quick Markup",
-        );
-        photo_controls.append(&markup_btn);
-        // Save appears only once an editable image has a pending rotation;
-        // an inert floppy icon reads as a broken control (FR-5.4).
-        let save_btn = bar_button(
-            "open-mpv-document-save-symbolic",
-            &Action::Save.detailed_name(),
-            "Save rotation to file",
-        );
-        save_btn.set_visible(false);
-        photo_controls.append(&save_btn);
-        photo_controls.set_visible(false);
+        let (photo_controls, markup_btn, save_btn) = build_photo_controls();
         normal_controls.append(&photo_controls);
 
         let separator = gtk::Separator::new(gtk::Orientation::Vertical);
@@ -235,53 +154,7 @@ impl App {
         more_btn.add_css_class("flat");
         normal_controls.append(&more_btn);
 
-        // Quick Markup is a focused mode: replace the normal controls so
-        // navigation and file operations are not sitting beside a drawing
-        // gesture that temporarily changes what primary drag means.
-        let markup_controls = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        markup_controls.add_css_class("markup-controls");
-        let markup_tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        markup_tools.set_halign(gtk::Align::Center);
-        let markup_decisions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        markup_decisions.set_halign(gtk::Align::Center);
-        let markup_box_btn = gtk::ToggleButton::with_label("Box");
-        markup_box_btn.set_action_name(Some(&Action::MarkupBox.detailed_name()));
-        markup_box_btn.set_tooltip_text(Some("Draw a box (B)"));
-        markup_box_btn.add_css_class("flat");
-        markup_box_btn.set_active(true);
-        let markup_arrow_btn = gtk::ToggleButton::with_label("Arrow");
-        markup_arrow_btn.set_group(Some(&markup_box_btn));
-        markup_arrow_btn.set_action_name(Some(&Action::MarkupArrow.detailed_name()));
-        markup_arrow_btn.set_tooltip_text(Some("Draw an arrow (Shift+A)"));
-        markup_arrow_btn.add_css_class("flat");
-        markup_tools.append(&markup_box_btn);
-        markup_tools.append(&markup_arrow_btn);
-        markup_tools.append(&bar_button(
-            "open-mpv-edit-undo-symbolic",
-            &Action::Undo.detailed_name(),
-            "Undo last annotation (Ctrl+Z)",
-        ));
-        markup_decisions.append(&bar_button(
-            "open-mpv-edit-clear-all-symbolic",
-            &Action::MarkupClear.detailed_name(),
-            "Clear all annotations; Ctrl+Z restores them (C)",
-        ));
-        markup_decisions.append(&bar_button(
-            "open-mpv-window-close-symbolic",
-            &Action::Markup.detailed_name(),
-            "Cancel Quick Markup (A or Escape)",
-        ));
-        let copy_markup_btn = bar_button(
-            "open-mpv-edit-copy-symbolic",
-            &Action::MarkupCopy.detailed_name(),
-            "Copy annotated image (Ctrl+C)",
-        );
-        copy_markup_btn.remove_css_class("flat");
-        copy_markup_btn.add_css_class("markup-copy");
-        markup_decisions.append(&copy_markup_btn);
-        markup_controls.append(&markup_tools);
-        markup_controls.append(&markup_decisions);
-        markup_controls.set_visible(false);
+        let (markup_controls, markup_box_btn, markup_arrow_btn) = build_markup_controls();
         bar.append(&markup_controls);
 
         // Right-click also offers the photo commands from the hidden toolbar.
@@ -301,21 +174,7 @@ impl App {
         indicator.set_can_target(false);
         overlay.add_overlay(&indicator);
 
-        // Toast with undo (FR-5.2).
-        let toast_label = gtk::Label::new(None);
-        let toast_undo = gtk::Button::with_label("Undo");
-        toast_undo.set_action_name(Some(&Action::Undo.detailed_name()));
-        let toast_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        toast_box.add_css_class("toast");
-        toast_box.append(&toast_label);
-        toast_box.append(&toast_undo);
-        let toast_revealer = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::Crossfade)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::End)
-            .margin_bottom(56)
-            .child(&toast_box)
-            .build();
+        let (toast_revealer, toast_label, toast_undo) = build_toast();
         overlay.add_overlay(&toast_revealer);
 
         // Keybinding cheat sheet (NFR-5.2).
@@ -346,16 +205,16 @@ impl App {
 
         win.set_child(Some(&overlay));
 
-        for w in [
+        for widget in [
             prev_btn.upcast_ref::<gtk::Widget>(),
             next_btn.upcast_ref(),
             info_bar.upcast_ref(),
             window_controls.upcast_ref(),
             bar.upcast_ref(),
         ] {
-            w.add_css_class("chrome");
-            w.add_css_class("invisible");
-            w.set_can_target(false);
+            widget.add_css_class("chrome");
+            widget.add_css_class("invisible");
+            widget.set_can_target(false);
         }
 
         let subtitle_action = gio::SimpleAction::new_stateful(
@@ -387,7 +246,7 @@ impl App {
             media: RefCell::new(MediaState::Empty),
             animation: RefCell::new(None),
             animation_btn,
-            cache: loader::Cache::new(3, cache_budget_bytes(cfg.cache_budget_mb)),
+            cache: loader::Cache::new(3, cache_budget_bytes(config.cache_budget_mb)),
             decodes: RefCell::new(loader::Scheduler::default()),
             editable_mimes: RefCell::new(BTreeSet::new()),
             player: RefCell::new(None),
@@ -466,13 +325,25 @@ impl App {
             markup_clear_action: gio::SimpleAction::new(Action::MarkupClear.name(), None),
             save_action: gio::SimpleAction::new(Action::Save.name(), None),
             undo_action: gio::SimpleAction::new(Action::Undo.name(), None),
-            cfg,
+            cfg: config,
         });
 
         app.setup_actions(gtk_app);
         app.setup_controllers();
         app.build_help(gtk_app);
+        app.connect_window_signals(&more_btn, &subtitle_btn, &speed_btn, &context_menu);
 
+        app
+    }
+
+    fn connect_window_signals(
+        self: &Rc<Self>,
+        more_btn: &gtk::MenuButton,
+        subtitle_btn: &gtk::MenuButton,
+        speed_btn: &gtk::MenuButton,
+        context_menu: &gtk::PopoverMenu,
+    ) {
+        let app = self;
         // Every close route eventually emits close-request, including the
         // window manager and the typed close/escape actions. Tear playback
         // down while GTK's main loop and GStreamer libraries are still fully
@@ -558,7 +429,7 @@ impl App {
                 context_menu.popup();
             }
         ));
-        view.add_controller(context_click);
+        app.view.add_controller(context_click);
 
         app.win.connect_realize(clone!(
             #[weak]
@@ -607,7 +478,7 @@ impl App {
             #[strong(rename_to = app)]
             app,
             move |_, _, value| {
-                app.with_video(|p| p.seek_fraction(value));
+                app.with_video(|player| player.seek_fraction(value));
                 glib::Propagation::Proceed
             }
         ));
@@ -685,8 +556,8 @@ impl App {
         app.view.connect_navigate(clone!(
             #[strong]
             app,
-            move |dir| {
-                app.dispatch_action(if dir > 0 {
+            move |direction| {
+                app.dispatch_action(if direction > 0 {
                     Action::Next
                 } else {
                     Action::Previous
@@ -700,8 +571,6 @@ impl App {
             app,
             move |size| app.size_to_media(size)
         ));
-
-        app
     }
 
     fn setup_actions(self: &Rc<Self>, gtk_app: &gtk::Application) {
@@ -814,9 +683,9 @@ impl App {
 
         // Defaults merged with user binds (FR-8.2); a user bind takes
         // the key over from the default action.
-        let mut key_to_action: BTreeMap<String, Action> = Action::DEFAULT_BINDS
+        let mut key_to_action: BTreeMap<&str, Action> = Action::DEFAULT_BINDS
             .iter()
-            .map(|(key, action)| (key.to_string(), *action))
+            .map(|(key, action)| (*key, *action))
             .collect();
         for (key, action) in &self.cfg.binds {
             if gtk::accelerator_parse(key).is_none() {
@@ -826,21 +695,18 @@ impl App {
             // `bind=<key> none` takes a key away without replacing it —
             // otherwise a default binding can only ever be overridden.
             if action == "none" {
-                key_to_action.remove(key);
+                key_to_action.remove(key.as_str());
                 continue;
             }
             let Some(action) = Action::parse(action) else {
                 eprintln!("open-mpv: config: unknown action `{action}` for bind `{key}`");
                 continue;
             };
-            key_to_action.insert(key.clone(), action);
+            key_to_action.insert(key.as_str(), action);
         }
         let mut action_to_keys: BTreeMap<Action, Vec<&str>> = BTreeMap::new();
         for (key, action) in &key_to_action {
-            action_to_keys
-                .entry(*action)
-                .or_default()
-                .push(key.as_str());
+            action_to_keys.entry(*action).or_default().push(key);
         }
         for (action, keys) in &action_to_keys {
             gtk_app.set_accels_for_action(&action.detailed_name(), keys);
@@ -862,9 +728,9 @@ impl App {
             // GTK renders it the way the rest of the desktop writes it.
             let keys: Vec<String> = accels
                 .iter()
-                .map(|a| match gtk::accelerator_parse(a) {
+                .map(|accel| match gtk::accelerator_parse(accel) {
                     Some((key, mods)) => gtk::accelerator_get_label(key, mods).to_string(),
-                    None => a.to_string(),
+                    None => accel.to_string(),
                 })
                 .collect();
             rows.push((keys.join(", "), description));
@@ -874,7 +740,9 @@ impl App {
             .map(|(keys, _)| keys.chars().count())
             .max()
             .unwrap_or(0);
-        let mut lines = vec!["<b>Keys</b>".to_string(), String::new()];
+        let mut lines = Vec::with_capacity(rows.len() + 8);
+        lines.push("<b>Keys</b>".to_string());
+        lines.push(String::new());
         lines.extend(
             rows.iter()
                 .map(|(keys, description)| help_line(keys, description, width)),
@@ -1115,12 +983,12 @@ impl App {
                 let Some(device) = gesture.device() else {
                     return;
                 };
-                let (sx, sy) = gesture.start_point().unwrap_or((0.0, 0.0));
+                let (start_x, start_y) = gesture.start_point().unwrap_or((0.0, 0.0));
                 toplevel.begin_move(
                     &device,
                     i32::try_from(gdk::BUTTON_MIDDLE).unwrap_or(2),
-                    sx,
-                    sy,
+                    start_x,
+                    start_y,
                     gesture.current_event_time(),
                 );
             }
@@ -1156,6 +1024,172 @@ impl App {
         self.win.add_controller(single_file_drop);
     }
 }
+
+/// Empty / error state (FR-1.4/1.5). Real buttons give both choices distinct
+/// accessible names and normal keyboard focus.
+fn build_status_area() -> (gtk::Box, gtk::Label) {
+    let status = gtk::Label::new(Some("Open a file or folder…"));
+    status.set_wrap(true);
+    status.set_justify(gtk::Justification::Center);
+    status.add_css_class("status");
+    let open_file_btn = gtk::Button::with_label("Open File…");
+    open_file_btn.set_action_name(Some(&Action::OpenFile.detailed_name()));
+    let open_folder_btn = gtk::Button::with_label("Open Folder…");
+    open_folder_btn.set_action_name(Some(&Action::OpenFolder.detailed_name()));
+    let status_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    status_actions.set_halign(gtk::Align::Center);
+    status_actions.add_css_class("status-actions");
+    status_actions.append(&open_file_btn);
+    status_actions.append(&open_folder_btn);
+    let status_area = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    status_area.set_halign(gtk::Align::Center);
+    status_area.set_valign(gtk::Align::Center);
+    status_area.append(&status);
+    status_area.append(&status_actions);
+    (status_area, status)
+}
+
+/// Top-left pill showing the current filename and folder position (FR-3.4, FR-6.2).
+fn build_info_bar() -> (gtk::Box, gtk::Label, gtk::Label) {
+    let info_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    info_bar.add_css_class("osd-surface");
+    info_bar.add_css_class("info-bar");
+    info_bar.set_halign(gtk::Align::Start);
+    info_bar.set_valign(gtk::Align::Start);
+    info_bar.set_visible(false);
+    let name_label = gtk::Label::new(None);
+    name_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    name_label.set_max_width_chars(28);
+    info_bar.append(&name_label);
+    let pos_label = gtk::Label::new(None);
+    pos_label.add_css_class("position");
+    info_bar.append(&pos_label);
+    (info_bar, name_label, pos_label)
+}
+
+/// Top-right window controls (fullscreen, close) separated from media actions (FR-6.3/6.7).
+fn build_window_controls() -> gtk::Box {
+    let window_controls = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    window_controls.add_css_class("osd-surface");
+    window_controls.add_css_class("window-controls");
+    window_controls.set_halign(gtk::Align::End);
+    window_controls.set_valign(gtk::Align::Start);
+    let fullscreen_btn = bar_button(
+        "open-mpv-view-fullscreen-symbolic",
+        &Action::Fullscreen.detailed_name(),
+        "Fullscreen",
+    );
+    window_controls.append(&fullscreen_btn);
+    let close_btn = bar_button(
+        "open-mpv-window-close-symbolic",
+        &Action::Close.detailed_name(),
+        "Close",
+    );
+    window_controls.append(&close_btn);
+    window_controls
+}
+
+fn build_photo_controls() -> (gtk::Box, gtk::Button, gtk::Button) {
+    let photo_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let rotate_ccw = bar_button(
+        "open-mpv-object-rotate-left-symbolic",
+        &Action::RotateCounterclockwise.detailed_name(),
+        "Rotate left",
+    );
+    let rotate_cw = bar_button(
+        "open-mpv-object-rotate-right-symbolic",
+        &Action::RotateClockwise.detailed_name(),
+        "Rotate right",
+    );
+    photo_controls.append(&rotate_ccw);
+    photo_controls.append(&rotate_cw);
+    let markup_btn = bar_button(
+        "open-mpv-document-edit-symbolic",
+        &Action::Markup.detailed_name(),
+        "Quick Markup",
+    );
+    photo_controls.append(&markup_btn);
+    // Save appears only once an editable image has a pending rotation;
+    // an inert floppy icon reads as a broken control (FR-5.4).
+    let save_btn = bar_button(
+        "open-mpv-document-save-symbolic",
+        &Action::Save.detailed_name(),
+        "Save rotation to file",
+    );
+    save_btn.set_visible(false);
+    photo_controls.append(&save_btn);
+    photo_controls.set_visible(false);
+    (photo_controls, markup_btn, save_btn)
+}
+
+/// Focused Quick Markup toolbar that replaces normal controls while drawing.
+fn build_markup_controls() -> (gtk::Box, gtk::ToggleButton, gtk::ToggleButton) {
+    let markup_controls = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    markup_controls.add_css_class("markup-controls");
+    let markup_tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    markup_tools.set_halign(gtk::Align::Center);
+    let markup_decisions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    markup_decisions.set_halign(gtk::Align::Center);
+    let markup_box_btn = gtk::ToggleButton::with_label("Box");
+    markup_box_btn.set_action_name(Some(&Action::MarkupBox.detailed_name()));
+    markup_box_btn.set_tooltip_text(Some("Draw a box (B)"));
+    markup_box_btn.add_css_class("flat");
+    markup_box_btn.set_active(true);
+    let markup_arrow_btn = gtk::ToggleButton::with_label("Arrow");
+    markup_arrow_btn.set_group(Some(&markup_box_btn));
+    markup_arrow_btn.set_action_name(Some(&Action::MarkupArrow.detailed_name()));
+    markup_arrow_btn.set_tooltip_text(Some("Draw an arrow (Shift+A)"));
+    markup_arrow_btn.add_css_class("flat");
+    markup_tools.append(&markup_box_btn);
+    markup_tools.append(&markup_arrow_btn);
+    markup_tools.append(&bar_button(
+        "open-mpv-edit-undo-symbolic",
+        &Action::Undo.detailed_name(),
+        "Undo last annotation (Ctrl+Z)",
+    ));
+    markup_decisions.append(&bar_button(
+        "open-mpv-edit-clear-all-symbolic",
+        &Action::MarkupClear.detailed_name(),
+        "Clear all annotations; Ctrl+Z restores them (C)",
+    ));
+    markup_decisions.append(&bar_button(
+        "open-mpv-window-close-symbolic",
+        &Action::Markup.detailed_name(),
+        "Cancel Quick Markup (A or Escape)",
+    ));
+    let copy_markup_btn = bar_button(
+        "open-mpv-edit-copy-symbolic",
+        &Action::MarkupCopy.detailed_name(),
+        "Copy annotated image (Ctrl+C)",
+    );
+    copy_markup_btn.remove_css_class("flat");
+    copy_markup_btn.add_css_class("markup-copy");
+    markup_decisions.append(&copy_markup_btn);
+    markup_controls.append(&markup_tools);
+    markup_controls.append(&markup_decisions);
+    markup_controls.set_visible(false);
+    (markup_controls, markup_box_btn, markup_arrow_btn)
+}
+
+/// Transient bottom toast with an undo action (FR-5.2).
+fn build_toast() -> (gtk::Revealer, gtk::Label, gtk::Button) {
+    let toast_label = gtk::Label::new(None);
+    let toast_undo = gtk::Button::with_label("Undo");
+    toast_undo.set_action_name(Some(&Action::Undo.detailed_name()));
+    let toast_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    toast_box.add_css_class("toast");
+    toast_box.append(&toast_label);
+    toast_box.append(&toast_undo);
+    let toast_revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::Crossfade)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::End)
+        .margin_bottom(56)
+        .child(&toast_box)
+        .build();
+    (toast_revealer, toast_label, toast_undo)
+}
+
 /// Register the embedded icon bundle once, including when tests construct a Workspace.
 fn register_icons(display: &gdk::Display) {
     static RESOURCES: std::sync::Once = std::sync::Once::new();
@@ -1167,16 +1201,16 @@ fn register_icons(display: &gdk::Display) {
 }
 
 fn osd_button(icon: &str, action: &str, tooltip: &str) -> gtk::Button {
-    let b = gtk::Button::from_icon_name(icon);
-    b.set_action_name(Some(action));
-    b.set_tooltip_text(Some(tooltip));
-    b.add_css_class("flat");
-    b.add_css_class("osd-btn");
-    b.set_margin_start(12);
-    b.set_margin_end(12);
-    b.set_margin_top(12);
-    b.set_margin_bottom(12);
-    b
+    let button = gtk::Button::from_icon_name(icon);
+    button.set_action_name(Some(action));
+    button.set_tooltip_text(Some(tooltip));
+    button.add_css_class("flat");
+    button.add_css_class("osd-btn");
+    button.set_margin_start(12);
+    button.set_margin_end(12);
+    button.set_margin_top(12);
+    button.set_margin_bottom(12);
+    button
 }
 
 /// One cheat-sheet row, padded to `width`. The keys are padded *before*
@@ -1185,18 +1219,23 @@ fn osd_button(icon: &str, action: &str, tooltip: &str) -> gtk::Button {
 /// from the rows themselves rather than fixed, so a long accelerator
 /// list widens the column instead of spilling out of it.
 fn help_line(keys: &str, description: &str, width: usize) -> String {
-    format!(
-        "<tt>{}</tt> {description}",
-        glib::markup_escape_text(&format!("{keys:<width$}"))
-    )
+    let escaped = glib::markup_escape_text(keys);
+    let padding = width.saturating_sub(keys.chars().count());
+    let mut line = String::with_capacity(escaped.len() + padding + description.len() + 10);
+    line.push_str("<tt>");
+    line.push_str(&escaped);
+    line.extend(std::iter::repeat_n(' ', padding));
+    line.push_str("</tt> ");
+    line.push_str(description);
+    line
 }
 
 fn bar_button(icon: &str, action: &str, tooltip: &str) -> gtk::Button {
-    let b = gtk::Button::from_icon_name(icon);
-    b.set_action_name(Some(action));
-    b.set_tooltip_text(Some(tooltip));
-    b.add_css_class("flat");
-    b
+    let button = gtk::Button::from_icon_name(icon);
+    button.set_action_name(Some(action));
+    button.set_tooltip_text(Some(tooltip));
+    button.add_css_class("flat");
+    button
 }
 
 pub(super) fn playback_speed_menu() -> gio::Menu {

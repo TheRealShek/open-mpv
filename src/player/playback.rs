@@ -24,7 +24,7 @@ const SEEK_FLAGS: gst::SeekFlags = gst::SeekFlags::FLUSH.union(gst::SeekFlags::A
 /// demuxer), stop reporting its target and fall back to real queries.
 pub(super) const SEEK_SETTLE: Duration = Duration::from_millis(1500);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlaybackRateError {
+pub(crate) enum PlaybackRateError {
     PitchFilterUnavailable,
     PositionUnavailable,
     SeekRefused,
@@ -479,10 +479,8 @@ fn refresh_stream_tracks(playback: &mut FocusedPlayback) {
             Some(AudioTrack { id, label })
         })
         .collect();
-    let text_streams: Vec<gst::Stream> = (0..collection.size())
-        .filter_map(|index| collection.stream(index))
-        .filter(|stream| stream.stream_type().contains(gst::StreamType::TEXT))
-        .collect();
+    let text_streams: Vec<gst::Stream> =
+        streams_of_type(collection, gst::StreamType::TEXT).collect();
     // With one text stream, an active `suburi` identifies it. With embedded
     // and external streams together, playbin3 exposes no reliable source URI
     // on GstStream; assigning the filename to the first untagged stream could

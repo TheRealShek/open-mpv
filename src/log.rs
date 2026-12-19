@@ -12,14 +12,14 @@ static START: OnceLock<Instant> = OnceLock::new();
 static ENABLED: OnceLock<bool> = OnceLock::new();
 
 /// Anchor the timestamp clock; called first thing in `main`.
-pub fn init() {
+pub(crate) fn init() {
     START.get_or_init(Instant::now);
     if enabled() {
         crate::applog!("logging enabled");
     }
 }
 
-pub fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     *ENABLED.get_or_init(|| enabled_for(std::env::var_os("OPEN_MPV_LOG").as_deref()))
 }
 
@@ -27,7 +27,7 @@ fn enabled_for(value: Option<&std::ffi::OsStr>) -> bool {
     value != Some(std::ffi::OsStr::new("0"))
 }
 
-pub fn write(args: std::fmt::Arguments) {
+pub(crate) fn write(args: std::fmt::Arguments) {
     let ms = START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0;
     eprintln!("open-mpv [{ms:9.1} ms] {args}");
 }

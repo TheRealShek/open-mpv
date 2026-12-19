@@ -20,7 +20,7 @@ struct Entry {
 }
 
 #[derive(Debug)]
-pub struct Folder {
+pub(crate) struct Folder {
     directory: PathBuf,
     entries: Vec<Entry>,
     sort: Sort,
@@ -32,7 +32,7 @@ pub struct Folder {
 /// stay in `window` (NFR-6.1). A generation belongs to each destination so
 /// asynchronous media work can prove that it still targets the active item.
 #[derive(Debug, Default)]
-pub struct Navigation {
+pub(crate) struct Navigation {
     folder: Option<Folder>,
     current: Option<usize>,
     set_generation: u64,
@@ -43,10 +43,10 @@ pub struct Navigation {
 /// creates a new identity so late monitor and file-operation results cannot
 /// target the replacement session by path alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NavigationSetId(u64);
+pub(crate) struct NavigationSetId(u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Destination {
+pub(crate) struct Destination {
     pub index: usize,
     pub path: PathBuf,
     pub generation: u64,
@@ -55,20 +55,20 @@ pub struct Destination {
 /// Filesystem facts gathered by the asynchronous window adapter. The model
 /// accepts only supported regular-file snapshots into the Navigation set.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileSnapshot {
+pub(crate) struct FileSnapshot {
     path: PathBuf,
     modified: SystemTime,
     kind: SnapshotKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SnapshotKind {
+pub(crate) enum SnapshotKind {
     Regular,
     Other,
 }
 
 impl FileSnapshot {
-    pub fn new(path: PathBuf, modified: SystemTime, kind: SnapshotKind) -> Self {
+    pub(crate) fn new(path: PathBuf, modified: SystemTime, kind: SnapshotKind) -> Self {
         Self {
             path,
             modified,
@@ -76,20 +76,20 @@ impl FileSnapshot {
         }
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RemovalOutcome {
+pub(crate) enum RemovalOutcome {
     NotFound,
     CurrentPreserved,
     CurrentRemoved(Option<Destination>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RenameOutcome {
+pub(crate) enum RenameOutcome {
     Preserved,
     Renamed(Destination),
     Removed(Option<Destination>),
@@ -97,7 +97,7 @@ pub enum RenameOutcome {
 
 /// The outcome of scanning a target path that may be a directory or file.
 #[derive(Debug)]
-pub enum TargetOutcome {
+pub(crate) enum TargetOutcome {
     Cancelled,
     NoParent {
         path: PathBuf,
@@ -119,12 +119,12 @@ pub enum TargetOutcome {
 impl Folder {
     /// Scan `dir` for supported media. Unreadable entries are skipped.
     #[cfg(test)]
-    pub fn scan(dir: &Path, sort: Sort) -> std::io::Result<Folder> {
+    pub(crate) fn scan(dir: &Path, sort: Sort) -> std::io::Result<Folder> {
         Self::scan_cancellable(dir, sort, &AtomicBool::new(false))
     }
 
     /// Scan `dir` for supported media with cancellation support.
-    pub fn scan_cancellable(
+    pub(crate) fn scan_cancellable(
         dir: &Path,
         sort: Sort,
         cancelled: &AtomicBool,
@@ -136,26 +136,26 @@ impl Folder {
             ));
         }
         let mut entries = Vec::new();
-        for res in std::fs::read_dir(dir)? {
+        for result in std::fs::read_dir(dir)? {
             if cancelled.load(AtomicOrdering::Relaxed) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Interrupted,
                     "folder scan cancelled",
                 ));
             }
-            let Ok(de) = res else { continue };
-            let file_name = de.file_name();
+            let Ok(dir_entry) = result else { continue };
+            let file_name = dir_entry.file_name();
             // Extension first: it is pure string work on OsStr, and it rejects most
             // of a mixed directory before anything touches the filesystem or allocates.
             if !is_supported(Path::new(&file_name)) {
                 continue;
             }
-            let path = de.path();
-            if !is_regular_file(&de, &path) {
+            let path = dir_entry.path();
+            if !is_regular_file(&dir_entry, &path) {
                 continue;
             }
             entries.push(Entry {
-                mtime: mtime_of(&de, sort),
+                mtime: mtime_of(&dir_entry, sort),
                 path,
             });
         }
@@ -170,12 +170,18 @@ impl Folder {
             entries,
             sort,
         };
-        folder.entries.sort_by(|a, b| folder_cmp(a, b, sort));
+        folder
+            .entries
+            .sort_by(|left, right| folder_cmp(left, right, sort));
         Ok(folder)
     }
 
     /// Scan a target path that could be a folder or a media file.
-    pub fn scan_target(requested: &Path, sort: Sort, cancelled: &AtomicBool) -> TargetOutcome {
+    pub(crate) fn scan_target(
+        requested: &Path,
+        sort: Sort,
+        cancelled: &AtomicBool,
+    ) -> TargetOutcome {
         if cancelled.load(AtomicOrdering::Relaxed) {
             return TargetOutcome::Cancelled;
         }
@@ -200,20 +206,20 @@ impl Folder {
         }
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
     fn get(&self, index: usize) -> Option<&Path> {
-        self.entries.get(index).map(|e| e.path.as_path())
+        self.entries.get(index).map(|entry| entry.path.as_path())
     }
 
     fn index_of(&self, path: &Path) -> Option<usize> {
-        self.entries.iter().position(|e| e.path == path)
+        self.entries.iter().position(|entry| entry.path == path)
     }
 
     /// Index to show after `index`, honoring `wrap` (FR-3.3).
@@ -257,96 +263,96 @@ impl Folder {
             mtime,
         };
         let sort = self.sort;
-        let pos = self
+        let index = self
             .entries
-            .partition_point(|e| folder_cmp(e, &entry, sort) == Ordering::Less);
-        self.entries.insert(pos, entry);
-        Some(pos)
+            .partition_point(|candidate| folder_cmp(candidate, &entry, sort) == Ordering::Less);
+        self.entries.insert(index, entry);
+        Some(index)
     }
 
     /// Remove a vanished file. Returns its former index.
     fn remove(&mut self, path: &Path) -> Option<usize> {
-        let pos = self.index_of(path)?;
-        self.entries.remove(pos);
-        Some(pos)
+        let index = self.index_of(path)?;
+        self.entries.remove(index);
+        Some(index)
     }
 }
 
 impl Navigation {
-    pub fn install(&mut self, folder: Folder) {
+    pub(crate) fn install(&mut self, folder: Folder) {
         self.folder = Some(folder);
         self.current = None;
         self.set_generation = self.set_generation.wrapping_add(1);
         self.bump_generation();
     }
 
-    pub fn set_id(&self) -> Option<NavigationSetId> {
+    pub(crate) fn set_id(&self) -> Option<NavigationSetId> {
         self.folder
             .as_ref()
             .map(|_| NavigationSetId(self.set_generation))
     }
 
-    pub fn directory(&self) -> Option<&Path> {
+    pub(crate) fn directory(&self) -> Option<&Path> {
         self.folder
             .as_ref()
             .map(|folder| folder.directory.as_path())
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.folder.as_ref().map_or(0, Folder::len)
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    pub fn get(&self, index: usize) -> Option<&Path> {
+    pub(crate) fn get(&self, index: usize) -> Option<&Path> {
         self.folder.as_ref()?.get(index)
     }
 
-    pub fn index_of(&self, path: &Path) -> Option<usize> {
+    pub(crate) fn index_of(&self, path: &Path) -> Option<usize> {
         self.folder.as_ref()?.index_of(path)
     }
 
-    pub fn current_index(&self) -> Option<usize> {
+    pub(crate) fn current_index(&self) -> Option<usize> {
         self.current
     }
 
-    pub fn current_path(&self) -> Option<&Path> {
+    pub(crate) fn current_path(&self) -> Option<&Path> {
         self.get(self.current?)
     }
 
-    pub fn current_destination(&self) -> Option<Destination> {
+    pub(crate) fn current_destination(&self) -> Option<Destination> {
         self.destination()
     }
 
-    pub fn generation(&self) -> u64 {
+    pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
-    pub fn is_current_generation(&self, generation: u64) -> bool {
+    pub(crate) fn is_current_generation(&self, generation: u64) -> bool {
         self.generation == generation
     }
 
-    pub fn select(&mut self, index: usize) -> Option<Destination> {
+    pub(crate) fn select(&mut self, index: usize) -> Option<Destination> {
         self.get(index)?;
         self.current = Some(index);
         self.bump_generation();
         self.destination()
     }
 
-    pub fn clear_current(&mut self) {
+    pub(crate) fn clear_current(&mut self) {
         self.current = None;
         self.bump_generation();
     }
 
     /// Invalidate work for the current destination without losing its
     /// logical position, as when its decode resolves to an error state.
-    pub fn supersede(&mut self) {
+    pub(crate) fn supersede(&mut self) {
         self.bump_generation();
     }
 
-    pub fn next(&self, wrap: bool) -> Option<usize> {
+    pub(crate) fn next(&self, wrap: bool) -> Option<usize> {
         let folder = self.folder.as_ref()?;
         match self.current {
             Some(index) => folder.next(index, wrap),
@@ -355,7 +361,7 @@ impl Navigation {
         }
     }
 
-    pub fn prev(&self, wrap: bool) -> Option<usize> {
+    pub(crate) fn prev(&self, wrap: bool) -> Option<usize> {
         let folder = self.folder.as_ref()?;
         match self.current {
             Some(index) => folder.prev(index, wrap),
@@ -364,19 +370,19 @@ impl Navigation {
         }
     }
 
-    pub fn next_from(&self, index: usize, wrap: bool) -> Option<usize> {
+    pub(crate) fn next_from(&self, index: usize, wrap: bool) -> Option<usize> {
         self.folder.as_ref()?.next(index, wrap)
     }
 
-    pub fn prev_from(&self, index: usize, wrap: bool) -> Option<usize> {
+    pub(crate) fn prev_from(&self, index: usize, wrap: bool) -> Option<usize> {
         self.folder.as_ref()?.prev(index, wrap)
     }
 
-    pub fn insert(&mut self, snapshot: FileSnapshot) -> Option<usize> {
+    pub(crate) fn insert(&mut self, snapshot: FileSnapshot) -> Option<usize> {
         self.insert_entry(snapshot)
     }
 
-    pub fn remove(&mut self, path: &Path) -> RemovalOutcome {
+    pub(crate) fn remove(&mut self, path: &Path) -> RemovalOutcome {
         let was_current = self.current_path() == Some(path);
         let Some(index) = self.remove_entry(path) else {
             return RemovalOutcome::NotFound;
@@ -393,7 +399,7 @@ impl Navigation {
     /// Record the monitor's move immediately so subsequent events address the
     /// new logical path. Existing metadata is provisional until the adapter
     /// validates the destination; this does not read from the filesystem.
-    pub fn rename_pending(&mut self, old: &Path, new: &Path) -> RenameOutcome {
+    pub(crate) fn rename_pending(&mut self, old: &Path, new: &Path) -> RenameOutcome {
         let snapshot = self.folder.as_ref().and_then(|folder| {
             let index = folder.index_of(old).or_else(|| folder.index_of(new))?;
             Some(FileSnapshot::new(
@@ -405,7 +411,7 @@ impl Navigation {
         self.rename(old, new, snapshot)
     }
 
-    pub fn rename(
+    pub(crate) fn rename(
         &mut self,
         old: &Path,
         new: &Path,
@@ -477,75 +483,119 @@ impl Navigation {
 /// comes from readdir's `d_type` on Linux, so it usually costs no syscall
 /// at all — but it describes the *link*, so a symlink has to be followed
 /// the slow way or symlinked images would vanish from the folder.
-fn is_regular_file(de: &std::fs::DirEntry, path: &Path) -> bool {
-    match de.file_type() {
-        Ok(t) if t.is_symlink() => path.is_file(),
-        Ok(t) => t.is_file(),
+fn is_regular_file(dir_entry: &std::fs::DirEntry, path: &Path) -> bool {
+    match dir_entry.file_type() {
+        Ok(file_type) if file_type.is_symlink() => path.is_file(),
+        Ok(file_type) => file_type.is_file(),
         Err(_) => path.is_file(),
     }
 }
 
 /// Modification time, read only when something will actually order by it
 /// — it is a second stat per file, and name sorting never looks at it.
-fn mtime_of(de: &std::fs::DirEntry, sort: Sort) -> SystemTime {
+fn mtime_of(dir_entry: &std::fs::DirEntry, sort: Sort) -> SystemTime {
     match sort.order {
-        SortOrder::Date => de
+        SortOrder::Date => dir_entry
             .metadata()
-            .and_then(|m| m.modified())
+            .and_then(|metadata| metadata.modified())
             .unwrap_or(SystemTime::UNIX_EPOCH),
         SortOrder::Name => SystemTime::UNIX_EPOCH,
     }
 }
 
-fn folder_cmp(a: &Entry, b: &Entry, sort: Sort) -> Ordering {
-    let ord = folder_cmp_forward(a, b, sort.order);
-    if sort.reverse { ord.reverse() } else { ord }
+fn folder_cmp(left: &Entry, right: &Entry, sort: Sort) -> Ordering {
+    let ordering = folder_cmp_forward(left, right, sort.order);
+    if sort.reverse {
+        ordering.reverse()
+    } else {
+        ordering
+    }
 }
 
-fn folder_cmp_forward(a: &Entry, b: &Entry, order: SortOrder) -> Ordering {
+fn folder_cmp_forward(left: &Entry, right: &Entry, order: SortOrder) -> Ordering {
+    let compare_names = || {
+        natural_cmp(
+            &left.path.file_name().unwrap_or_default().to_string_lossy(),
+            &right.path.file_name().unwrap_or_default().to_string_lossy(),
+        )
+    };
     match order {
-        SortOrder::Name => natural_cmp(
-            &a.path.file_name().unwrap_or_default().to_string_lossy(),
-            &b.path.file_name().unwrap_or_default().to_string_lossy(),
-        ),
+        SortOrder::Name => compare_names(),
         // Newest first (FR-3.2); name breaks ties for a stable order.
-        SortOrder::Date => b.mtime.cmp(&a.mtime).then_with(|| {
-            natural_cmp(
-                &a.path.file_name().unwrap_or_default().to_string_lossy(),
-                &b.path.file_name().unwrap_or_default().to_string_lossy(),
-            )
-        }),
+        SortOrder::Date => right.mtime.cmp(&left.mtime).then_with(compare_names),
     }
 }
 
 /// Case-insensitive natural ordering: `img2` < `img10` (FR-3.2).
-pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut ca = a.chars().peekable();
-    let mut cb = b.chars().peekable();
+pub(crate) fn natural_cmp(left: &str, right: &str) -> Ordering {
+    let left_bytes = left.as_bytes();
+    let right_bytes = right.as_bytes();
+    let mut left_index = 0;
+    let mut right_index = 0;
+
+    // Fast path for ASCII filenames avoids UTF-8 decoding and Unicode case tables.
     loop {
-        match (ca.peek().copied(), cb.peek().copied()) {
-            (None, None) => return a.cmp(b), // full tie-break for stability
+        match (left_bytes.get(left_index), right_bytes.get(right_index)) {
+            (None, None) => return left.cmp(right), // full tie-break for stability
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) => {
-                if x.is_ascii_digit() && y.is_ascii_digit() {
-                    let na = take_number(&mut ca);
-                    let nb = take_number(&mut cb);
-                    match na.cmp(&nb) {
+            (Some(&left_byte), Some(&right_byte)) => {
+                if !left_byte.is_ascii() || !right_byte.is_ascii() {
+                    return natural_cmp_unicode(
+                        left,
+                        right,
+                        &left[left_index..],
+                        &right[right_index..],
+                    );
+                }
+                if left_byte.is_ascii_digit() && right_byte.is_ascii_digit() {
+                    let left_number = take_ascii_number(left_bytes, &mut left_index);
+                    let right_number = take_ascii_number(right_bytes, &mut right_index);
+                    match left_number.cmp(&right_number) {
+                        Ordering::Equal => continue,
+                        ordering => return ordering,
+                    }
+                }
+                match left_byte
+                    .to_ascii_lowercase()
+                    .cmp(&right_byte.to_ascii_lowercase())
+                {
+                    Ordering::Equal => {
+                        left_index += 1;
+                        right_index += 1;
+                    }
+                    ordering => return ordering,
+                }
+            }
+        }
+    }
+}
+
+fn natural_cmp_unicode(full_left: &str, full_right: &str, left: &str, right: &str) -> Ordering {
+    let mut left_chars = left.chars().peekable();
+    let mut right_chars = right.chars().peekable();
+    loop {
+        match (left_chars.peek().copied(), right_chars.peek().copied()) {
+            (None, None) => return full_left.cmp(full_right),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(left_char), Some(right_char)) => {
+                if left_char.is_ascii_digit() && right_char.is_ascii_digit() {
+                    let left_number = take_number(&mut left_chars);
+                    let right_number = take_number(&mut right_chars);
+                    match left_number.cmp(&right_number) {
                         Ordering::Equal => {}
-                        ord => return ord,
+                        ordering => return ordering,
                     }
                 } else {
-                    let (lx, ly) = (
-                        x.to_lowercase().next().unwrap_or(x),
-                        y.to_lowercase().next().unwrap_or(y),
-                    );
-                    match lx.cmp(&ly) {
+                    let left_lower = left_char.to_lowercase().next().unwrap_or(left_char);
+                    let right_lower = right_char.to_lowercase().next().unwrap_or(right_char);
+                    match left_lower.cmp(&right_lower) {
                         Ordering::Equal => {
-                            ca.next();
-                            cb.next();
+                            left_chars.next();
+                            right_chars.next();
                         }
-                        ord => return ord,
+                        ordering => return ordering,
                     }
                 }
             }
@@ -553,18 +603,33 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// Consume a run of ASCII digits as a number; leading zeros don't change value.
+fn take_ascii_number(bytes: &[u8], index: &mut usize) -> u128 {
+    let mut number: u128 = 0;
+    while let Some(&byte) = bytes.get(*index) {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        number = number
+            .saturating_mul(10)
+            .saturating_add(u128::from(byte - b'0'));
+        *index += 1;
+    }
+    number
+}
+
 /// Consume a run of digits as a number; leading zeros don't change value.
-fn take_number(it: &mut std::iter::Peekable<std::str::Chars>) -> u128 {
-    let mut n: u128 = 0;
-    while let Some(c) = it.peek().copied() {
-        if let Some(d) = c.to_digit(10) {
-            n = n.saturating_mul(10).saturating_add(u128::from(d));
-            it.next();
+fn take_number(chars: &mut std::iter::Peekable<std::str::Chars>) -> u128 {
+    let mut number: u128 = 0;
+    while let Some(ch) = chars.peek().copied() {
+        if let Some(digit) = ch.to_digit(10) {
+            number = number.saturating_mul(10).saturating_add(u128::from(digit));
+            chars.next();
         } else {
             break;
         }
     }
-    n
+    number
 }
 
 #[cfg(test)]

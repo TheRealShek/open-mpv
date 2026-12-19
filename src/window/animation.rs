@@ -12,21 +12,21 @@ pub(super) struct Playback {
 }
 
 impl Playback {
-    pub fn paused(&self) -> bool {
+    pub(super) fn paused(&self) -> bool {
         self.paused.get()
     }
 
-    pub fn toggle(&self) {
+    pub(super) fn toggle(&self) {
         self.paused.set(!self.paused.get());
         self.wake();
     }
 
-    pub fn suspend(&self, suspended: bool) {
+    pub(super) fn suspend(&self, suspended: bool) {
         self.suspended.set(suspended);
         self.wake();
     }
 
-    pub fn stop(&self) {
+    pub(super) fn stop(&self) {
         self.stopped.set(true);
         self.wake();
     }
@@ -39,12 +39,12 @@ impl Playback {
     }
 
     /// False ends this loop; true permits decoding or presenting its next frame.
-    pub async fn ready(&self) -> bool {
-        poll_fn(|cx| {
+    pub(super) async fn ready(&self) -> bool {
+        poll_fn(|context| {
             if self.stopped.get() {
                 Poll::Ready(false)
             } else if self.paused.get() || self.suspended.get() {
-                *self.waiter.borrow_mut() = Some(cx.waker().clone());
+                *self.waiter.borrow_mut() = Some(context.waker().clone());
                 Poll::Pending
             } else {
                 Poll::Ready(true)

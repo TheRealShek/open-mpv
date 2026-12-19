@@ -31,7 +31,7 @@ pub(super) fn message(error: &(dyn Error + 'static), operation: &str) -> String 
                 fileops::RestoreError::DestinationExists(_) => {
                     Some("Another file already exists at the original location.")
                 }
-                _ => None,
+                fileops::RestoreError::Move { .. } => None,
             }
         } else if let Some(error) = error.downcast_ref::<fileops::SaveRotationError>() {
             match error {
@@ -41,7 +41,11 @@ pub(super) fn message(error: &(dyn Error + 'static), operation: &str) -> String 
                 fileops::SaveRotationError::SourceChanged(_) => {
                     Some("The source changed during saving. Reopen the file and try again.")
                 }
-                _ => None,
+                fileops::SaveRotationError::Editor { .. }
+                | fileops::SaveRotationError::Rotation { .. }
+                | fileops::SaveRotationError::SparseWrite { .. }
+                | fileops::SaveRotationError::ReadEdited(_)
+                | fileops::SaveRotationError::AtomicWrite { .. } => None,
             }
         } else if matches!(
             error.downcast_ref::<player::PlayerError>(),

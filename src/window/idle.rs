@@ -3,6 +3,8 @@
 //! idle-inhibit protocol, so GTK remains the fallback when that protocol is
 //! unavailable.
 
+use std::fmt;
+
 use gdk4_wayland::{WaylandDisplay, WaylandSurface, prelude::*};
 use gtk4::prelude::*;
 use wayland_client::{
@@ -11,6 +13,47 @@ use wayland_client::{
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
 };
+
+#[derive(Debug)]
+pub(super) enum IdleError {
+    DisplayClosed,
+    MissingSurface,
+    NonWaylandSurface,
+    SurfaceNotReady,
+    Flush {
+        action: &'static str,
+        source: wayland_client::backend::WaylandError,
+    },
+    Dispatch(wayland_client::DispatchError),
+}
+
+impl fmt::Display for IdleError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DisplayClosed => write!(formatter, "Wayland display connection closed"),
+            Self::MissingSurface => write!(formatter, "window has no surface"),
+            Self::NonWaylandSurface => write!(formatter, "window surface is not Wayland"),
+            Self::SurfaceNotReady => write!(formatter, "Wayland surface is not ready"),
+            Self::Flush { action, source } => write!(formatter, "cannot {action}: {source}"),
+            Self::Dispatch(source) => {
+                write!(formatter, "cannot read Wayland idle registry: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for IdleError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::DisplayClosed
+            | Self::MissingSurface
+            | Self::NonWaylandSurface
+            | Self::SurfaceNotReady => None,
+            Self::Flush { source, .. } => Some(source),
+            Self::Dispatch(source) => Some(source),
+        }
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -49,7 +92,8 @@ pub(super) struct WaylandIdle {
 }
 
 impl WaylandIdle {
-    pub(super) fn new(window: &gtk4::ApplicationWindow) -> Result<Option<Self>, String> {
+    /// Connect to the Wayland idle-inhibit protocol when available on `window`.
+    pub(super) fn new(window: &gtk4::ApplicationWindow) -> Result<Option<Self>, IdleError> {
         let Some(surface) = window.surface() else {
             return Ok(None);
         };
@@ -65,13 +109,14 @@ impl WaylandIdle {
         let backend = wl_display
             .backend()
             .upgrade()
-            .ok_or("Wayland display connection closed")?;
+            .ok_or(IdleError::DisplayClosed)?;
         let connection = Connection::from_backend(backend);
         let queue = connection.new_event_queue();
         let registry = wl_display.get_registry(&queue.handle(), ());
-        connection
-            .flush()
-            .map_err(|error| format!("cannot query Wayland idle manager: {error}"))?;
+        connection.flush().map_err(|source| IdleError::Flush {
+            action: "query Wayland idle manager",
+            source,
+        })?;
         Ok(Some(Self {
             connection,
             queue,
@@ -87,43 +132,47 @@ impl WaylandIdle {
     }
 
     /// Processes only events already read by GDK; GTK never waits for a reply.
-    pub(super) fn inhibit(&mut self, window: &gtk4::ApplicationWindow) -> Result<bool, String> {
+    pub(super) fn inhibit(&mut self, window: &gtk4::ApplicationWindow) -> Result<bool, IdleError> {
         if self.inhibitor.is_some() {
             return Ok(true);
         }
         self.queue
             .dispatch_pending(&mut self.state)
-            .map_err(|error| format!("cannot read Wayland idle registry: {error}"))?;
-        if self.manager.is_none() {
-            let Some(name) = self.state.manager_name else {
-                return Ok(false);
-            };
-            self.manager = Some(self.registry.bind::<ZwpIdleInhibitManagerV1, _, _>(
-                name,
-                1,
-                &self.queue.handle(),
-                (),
-            ));
-        }
+            .map_err(IdleError::Dispatch)?;
+        let manager = match self.manager.as_ref() {
+            Some(manager) => manager,
+            None => {
+                let Some(name) = self.state.manager_name else {
+                    return Ok(false);
+                };
+                self.manager
+                    .insert(self.registry.bind::<ZwpIdleInhibitManagerV1, _, _>(
+                        name,
+                        1,
+                        &self.queue.handle(),
+                        (),
+                    ))
+            }
+        };
         let surface = window
             .surface()
-            .ok_or("window has no surface")?
+            .ok_or(IdleError::MissingSurface)?
             .downcast::<WaylandSurface>()
-            .map_err(|_| "window surface is not Wayland")?;
-        let wl_surface = surface.wl_surface().ok_or("Wayland surface is not ready")?;
-        let inhibitor = self
-            .manager
-            .as_ref()
-            .expect("manager bound above")
-            .create_inhibitor(&wl_surface, &self.queue.handle(), ());
+            .map_err(|_| IdleError::NonWaylandSurface)?;
+        let wl_surface = surface.wl_surface().ok_or(IdleError::SurfaceNotReady)?;
+        let inhibitor = manager.create_inhibitor(&wl_surface, &self.queue.handle(), ());
         self.inhibitor = Some(inhibitor);
-        if let Err(error) = self.connection.flush() {
+        if let Err(source) = self.connection.flush() {
             self.release();
-            return Err(format!("cannot activate Wayland idle inhibition: {error}"));
+            return Err(IdleError::Flush {
+                action: "activate Wayland idle inhibition",
+                source,
+            });
         }
         Ok(true)
     }
 
+    /// Drop any active Wayland idle inhibitor and flush the release request.
     pub(super) fn release(&mut self) {
         if let Some(inhibitor) = self.inhibitor.take() {
             inhibitor.destroy();
@@ -140,6 +189,8 @@ impl Drop for WaylandIdle {
         if let Some(manager) = self.manager.take() {
             manager.destroy();
         }
-        let _ = self.connection.flush();
+        if let Err(error) = self.connection.flush() {
+            crate::applog!("idle inhibit: cannot flush Wayland teardown: {error}");
+        }
     }
 }

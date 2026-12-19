@@ -5,10 +5,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use gtk4::gio;
-use gtk4::glib;
 use gtk4::glib::clone;
 use gtk4::prelude::*;
+use gtk4::{gio, glib};
 
 use crate::config;
 use crate::folder::{
@@ -134,21 +133,20 @@ impl App {
         if self.navigation.borrow().set_id() != Some(set) || self.shutting_down.get() {
             return;
         }
-        use gio::FileMonitorEvent as E;
         match event {
-            E::Changed | E::ChangesDoneHint => {
+            gio::FileMonitorEvent::Changed | gio::FileMonitorEvent::ChangesDoneHint => {
                 if let Some(path) = file.path() {
                     self.on_content_changed(set, &path);
                 }
             }
-            E::Created | E::MovedIn => {
+            gio::FileMonitorEvent::Created | gio::FileMonitorEvent::MovedIn => {
                 let Some(path) = file.path().filter(|path| config::is_supported(path)) else {
                     return;
                 };
                 self.on_content_changed(set, &path);
                 self.query_fs_snapshot(set, file.clone(), event);
             }
-            E::Deleted | E::MovedOut => {
+            gio::FileMonitorEvent::Deleted | gio::FileMonitorEvent::MovedOut => {
                 let Some(path) = file.path() else {
                     return;
                 };
@@ -157,7 +155,7 @@ impl App {
                     .supersede(std::slice::from_ref(&path));
                 self.apply_fs_change(set, FsChange::Remove(path), event);
             }
-            E::Renamed => {
+            gio::FileMonitorEvent::Renamed => {
                 let Some((old, new_file, new)) = file.path().and_then(|old| {
                     let new_file = other?.clone();
                     let new = new_file.path()?;

@@ -1,5 +1,6 @@
 //! Owns decoder preference, malformed H.264 fallback, and missing-decoder diagnostics.
 
+use std::fmt::Write as _;
 use std::sync::{Mutex, MutexGuard};
 
 use gstreamer as gst;
@@ -20,7 +21,10 @@ const INTEL_VIDEO_DECODERS: &[(&str, &str)] = &[
 /// declares. Unknown levels stay on the normal hardware
 /// path; this guard only acts on a demonstrable metadata contradiction.
 pub(super) fn h264_exceeds_declared_level(caps: &gst::CapsRef) -> bool {
-    let Some(structure) = caps.iter().find(|s| s.name() == "video/x-h264") else {
+    let Some(structure) = caps
+        .iter()
+        .find(|structure| structure.name() == "video/x-h264")
+    else {
         return false;
     };
     let Ok(level) = structure.get::<String>("level") else {
@@ -51,21 +55,23 @@ pub(super) fn h264_exceeds_declared_level(caps: &gst::CapsRef) -> bool {
 /// and the common hardware-limit failures without logging from the render path.
 pub(super) fn video_stream_summary(caps: &gst::CapsRef) -> Option<String> {
     let structure = caps.structure(0)?;
-    let mut summary = structure.name().to_string();
+    let name = structure.name();
+    let mut summary = String::with_capacity(name.len() + 64);
+    summary.push_str(name);
 
     for field in ["profile", "level"] {
         if let Ok(value) = structure.get::<String>(field) {
-            summary.push_str(&format!(" {field}={value}"));
+            let _ = write!(summary, " {field}={value}");
         }
     }
     if let (Ok(width), Ok(height)) = (
         structure.get::<i32>("width"),
         structure.get::<i32>("height"),
     ) {
-        summary.push_str(&format!(" {width}x{height}"));
+        let _ = write!(summary, " {width}x{height}");
     }
     if let Ok(rate) = structure.get::<gst::Fraction>("framerate") {
-        summary.push_str(&format!(" {}/{} fps", rate.numer(), rate.denom()));
+        let _ = write!(summary, " {}/{} fps", rate.numer(), rate.denom());
     }
 
     Some(summary)

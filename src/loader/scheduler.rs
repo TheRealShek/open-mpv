@@ -9,7 +9,7 @@ use gtk4::gio::{self, prelude::*};
 const MAX_ACTIVE: usize = 2;
 const MAX_NEIGHBORS: usize = 2;
 
-pub enum Interest<T> {
+pub(crate) enum Interest<T> {
     Foreground(T),
     Neighbor,
 }
@@ -19,9 +19,9 @@ struct Request<T> {
     interest: Interest<T>,
 }
 
-pub struct Job {
-    pub path: PathBuf,
-    pub cancellable: gio::Cancellable,
+pub(crate) struct Job {
+    pub(crate) path: PathBuf,
+    pub(crate) cancellable: gio::Cancellable,
 }
 
 struct Active<T> {
@@ -29,7 +29,7 @@ struct Active<T> {
     interest: Option<Interest<T>>,
 }
 
-pub struct Scheduler<T> {
+pub(crate) struct Scheduler<T> {
     active: Vec<Active<T>>,
     pending: Vec<Request<T>>,
 }
@@ -47,7 +47,7 @@ impl<T> Scheduler<T> {
     /// Replace demand, promoting an in-flight neighbor without decoding twice.
     /// `foreground` contains the latest presentation token, not the token from
     /// when the job started. A cancelled job is never revived.
-    pub fn replace(
+    pub(crate) fn replace(
         &mut self,
         foreground: Option<(PathBuf, T)>,
         neighbors: impl IntoIterator<Item = PathBuf>,
@@ -102,7 +102,7 @@ impl<T> Scheduler<T> {
 
     /// Start foreground first. At most one speculative job runs, leaving room
     /// for a new foreground request even when the displayed image was cached.
-    pub fn start(&mut self) -> Option<Job> {
+    pub(crate) fn start(&mut self) -> Option<Job> {
         if self.active.len() >= MAX_ACTIVE {
             return None;
         }
@@ -149,7 +149,7 @@ impl<T> Scheduler<T> {
 
     /// Only the latest interest receives the result. Obsolete successes and
     /// cancellation errors are discarded, including after file invalidation.
-    pub fn finish(&mut self, path: &Path) -> Option<Interest<T>> {
+    pub(crate) fn finish(&mut self, path: &Path) -> Option<Interest<T>> {
         let index = self
             .active
             .iter()
@@ -164,7 +164,7 @@ impl<T> Scheduler<T> {
         active.interest
     }
 
-    pub fn invalidate(&mut self, path: &Path) {
+    pub(crate) fn invalidate(&mut self, path: &Path) {
         // A save may finish after the user has navigated away and back, or
         // after its rename notification already requested the new contents.
         // Keep that latest foreground demand while replacing its decoder.
@@ -187,7 +187,7 @@ impl<T> Scheduler<T> {
         }
     }
 
-    pub fn cancel_all(&mut self) {
+    pub(crate) fn cancel_all(&mut self) {
         self.pending.clear();
         for active in &mut self.active {
             active.interest = None;

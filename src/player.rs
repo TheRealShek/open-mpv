@@ -25,8 +25,7 @@ use std::sync::{Arc, Mutex};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 
-use gtk4::gdk;
-use gtk4::glib;
+use gtk4::{gdk, glib};
 
 mod decoder;
 mod playback;
@@ -35,19 +34,19 @@ use decoder::{
     DecoderFallback, lock_decoder_fallback, missing_subtitle_decoder, missing_video_decoder,
     prefer_intel_video_decoders, video_stream_summary,
 };
-pub use playback::PlaybackRateError;
+pub(crate) use playback::PlaybackRateError;
 use playback::{FocusedPlayback, ResumeAction, SeekRequest, issue_seek, same_rate};
 #[allow(unused_imports)]
-pub use tracks::AudioTrack;
-pub use tracks::{
+pub(crate) use tracks::AudioTrack;
+pub(crate) use tracks::{
     AudioChoice, AudioSnapshot, SubtitleChoice, SubtitleSnapshot, SubtitleTrack, ValidatedSubtitle,
     matching_sidecar_cancellable,
 };
 
 const VOLUME_MAX: f64 = 1.5;
-pub const PLAYBACK_RATES: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+pub(crate) const PLAYBACK_RATES: &[f64] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 /// Pipeline happenings the window reacts to; delivered on the main loop.
-pub enum Event {
+pub(crate) enum Event {
     EndOfStream,
     Error(glib::Error),
     MissingVideoDecoder(String),
@@ -61,7 +60,7 @@ pub enum Event {
 }
 
 #[derive(Debug)]
-pub enum PlayerError {
+pub(crate) enum PlayerError {
     Init(glib::Error),
     SinkUnavailable(glib::BoolError),
     PlaybinUnavailable(glib::BoolError),
@@ -129,7 +128,7 @@ impl std::error::Error for PlayerError {
     }
 }
 
-pub struct Player {
+pub(crate) struct Player {
     playbin: gst::Element,
     seek_target: gst::Element,
     paintable: gdk::Paintable,
@@ -154,7 +153,7 @@ pub struct PlaybackRecovery {
 
 impl Player {
     /// Build the pipeline. `on_event` fires on the GTK main loop.
-    pub fn new(on_event: impl Fn(Event) + 'static) -> Result<Player, PlayerError> {
+    pub(crate) fn new(on_event: impl Fn(Event) + 'static) -> Result<Player, PlayerError> {
         gst::init().map_err(PlayerError::Init)?;
         prefer_intel_video_decoders();
         let on_event: Rc<dyn Fn(Event)> = Rc::new(on_event);
@@ -279,12 +278,12 @@ impl Player {
                                 }
                             });
                         }
-                        gst::MessageView::Error(e) => {
+                        gst::MessageView::Error(message) => {
                             crate::applog!(
                                 "player: error from {:?}: {} ({:?})",
-                                e.src().map(|s| s.path_string()),
-                                e.error(),
-                                e.debug()
+                                message.src().map(|source| source.path_string()),
+                                message.error(),
+                                message.debug()
                             );
                             lock_decoder_fallback(&decoder_fallback).restore();
                             let Some(error_context) = playback.borrow_mut().begin_error() else {
@@ -293,7 +292,7 @@ impl Player {
                                 );
                                 return glib::ControlFlow::Continue;
                             };
-                            let error = e.error();
+                            let error = message.error();
                             let playbin = playbin.clone();
                             let seek_target = seek_target.clone();
                             let playback = playback.clone();
@@ -320,8 +319,8 @@ impl Player {
                                 }
                             });
                         }
-                        gst::MessageView::Element(e) => {
-                            let structure = e.structure();
+                        gst::MessageView::Element(message) => {
+                            let structure = message.structure();
                             if let Some(description) = structure.and_then(missing_video_decoder) {
                                 crate::applog!("player: missing video decoder: {description}");
                                 let context = playback.borrow().context();
@@ -403,27 +402,27 @@ impl Player {
         })
     }
 
-    pub fn paintable(&self) -> gdk::Paintable {
+    pub(crate) fn paintable(&self) -> gdk::Paintable {
         self.paintable.clone()
     }
 
     /// Whether a media session survived setup or subtitle recovery.
-    pub fn has_video(&self) -> bool {
+    pub(crate) fn has_video(&self) -> bool {
         self.playback.borrow().current_video().is_some()
     }
 
-    pub fn has_external_subtitle(&self) -> bool {
+    pub(crate) fn has_external_subtitle(&self) -> bool {
         self.playback.borrow().has_external_subtitle()
     }
 
     /// Start playing `path` from the beginning, replacing any current
     /// video, using the sidecar already discovered off GTK. The pipeline
     /// object is reused; only its state cycles.
-    pub fn play(&self, path: &Path, subtitle: Option<PathBuf>) -> Result<(), PlayerError> {
+    pub(crate) fn play(&self, path: &Path, subtitle: Option<PathBuf>) -> Result<(), PlayerError> {
         self.play_from(path, subtitle, None)
     }
 
-    pub fn recovery_point(&self) -> Option<PlaybackRecovery> {
+    pub(crate) fn recovery_point(&self) -> Option<PlaybackRecovery> {
         let (resume_position, resuming, rate, playing, subtitle) = {
             let playback = self.playback.borrow();
             playback.current_video()?;
@@ -463,7 +462,7 @@ impl Player {
         })
     }
 
-    pub fn restore_playback(
+    pub(crate) fn restore_playback(
         &self,
         path: &Path,
         recovery: &PlaybackRecovery,
@@ -522,7 +521,7 @@ impl Player {
     }
 
     /// Drop to `Null`: stops playback and frees decoder state.
-    pub fn stop(&self) -> Result<(), PlayerError> {
+    pub(crate) fn stop(&self) -> Result<(), PlayerError> {
         let (_, current, _) = self.playbin.state(gst::ClockTime::ZERO);
         let result = self.teardown();
         self.forget_stream();
@@ -554,7 +553,7 @@ impl Player {
 
     /// Set the initial subtitle policy applied independently to every
     /// newly opened video (FR-8.2/10.7).
-    pub fn set_subtitles_default(&self, enabled: bool) {
+    pub(crate) fn set_subtitles_default(&self, enabled: bool) {
         self.subtitles_default_on.set(enabled);
         if self.playback.borrow().current_video().is_none() {
             self.playback.borrow_mut().set_default_subtitles(enabled);
@@ -565,7 +564,7 @@ impl Player {
     /// consumes one external `suburi`, so a later drop replaces it. The
     /// pipeline is re-prerolled asynchronously and resumes at the same
     /// position and play/pause state (FR-10.7).
-    pub fn attach_subtitle(&self, subtitle: &ValidatedSubtitle) -> Result<(), PlayerError> {
+    pub(crate) fn attach_subtitle(&self, subtitle: &ValidatedSubtitle) -> Result<(), PlayerError> {
         let path = subtitle.path();
         let video = self
             .playback
@@ -633,15 +632,15 @@ impl Player {
         Ok(())
     }
 
-    pub fn subtitle_snapshot(&self) -> SubtitleSnapshot {
+    pub(crate) fn subtitle_snapshot(&self) -> SubtitleSnapshot {
         self.playback.borrow().subtitle_snapshot()
     }
 
-    pub fn audio_snapshot(&self) -> AudioSnapshot {
+    pub(crate) fn audio_snapshot(&self) -> AudioSnapshot {
         self.playback.borrow().audio_snapshot()
     }
 
-    pub fn choose_audio(&self, choice: AudioChoice) -> bool {
+    pub(crate) fn choose_audio(&self, choice: AudioChoice) -> bool {
         let Some(selection) = self.playback.borrow().requested_audio_choice(&choice) else {
             return false;
         };
@@ -653,7 +652,7 @@ impl Player {
         sent
     }
 
-    pub fn choose_subtitle(&self, choice: SubtitleChoice) -> bool {
+    pub(crate) fn choose_subtitle(&self, choice: SubtitleChoice) -> bool {
         let Some(selection) = self.playback.borrow().requested_subtitle_choice(&choice) else {
             return false;
         };
@@ -665,7 +664,7 @@ impl Player {
         sent
     }
 
-    pub fn toggle_subtitles(&self) -> SubtitleSnapshot {
+    pub(crate) fn toggle_subtitles(&self) -> SubtitleSnapshot {
         let Some(choice) = self.playback.borrow().subtitle_toggle_choice() else {
             return self.subtitle_snapshot();
         };
@@ -673,7 +672,7 @@ impl Player {
         self.subtitle_snapshot()
     }
 
-    pub fn cycle_subtitles(&self) -> SubtitleSnapshot {
+    pub(crate) fn cycle_subtitles(&self) -> SubtitleSnapshot {
         let Some(choice) = self.playback.borrow().subtitle_cycle_choice() else {
             return self.subtitle_snapshot();
         };
@@ -682,16 +681,16 @@ impl Player {
     }
 
     /// True when playback is running or the user has asked it to run.
-    pub fn is_playing(&self) -> bool {
+    pub(crate) fn is_playing(&self) -> bool {
         self.playback.borrow().is_playing()
     }
 
-    pub fn is_muted(&self) -> bool {
+    pub(crate) fn is_muted(&self) -> bool {
         self.playbin.property::<bool>("mute")
     }
 
     /// Toggle pause; only report the requested state after acceptance.
-    pub fn toggle_pause(&self) -> Result<bool, PlayerError> {
+    pub(crate) fn toggle_pause(&self) -> Result<bool, PlayerError> {
         if self.playback.borrow().is_ended() {
             self.rewind()?;
             return Ok(true);
@@ -704,61 +703,61 @@ impl Player {
     /// Position and duration in seconds, once the pipeline knows them.
     /// While a seek is in flight the position is its target, so the UI
     /// tracks the user instead of the pipeline's catch-up.
-    pub fn progress(&self) -> Option<(f64, f64)> {
-        let dur = self.duration()?;
+    pub(crate) fn progress(&self) -> Option<(f64, f64)> {
+        let duration = self.duration()?;
         let playback = self.playback.borrow();
-        let pos = match playback.pending_seek_position() {
+        let position = match playback.pending_seek_position() {
             Some(position) => position,
-            None if playback.is_ended() => dur,
+            None if playback.is_ended() => duration,
             None => self
                 .playbin
                 .query_position::<gst::ClockTime>()?
                 .seconds_f64(),
         };
-        Some((pos.clamp(0.0, dur), dur))
+        Some((position.clamp(0.0, duration), duration))
     }
 
     /// Stream duration in seconds, cached once the demuxer reports it.
     fn duration(&self) -> Option<f64> {
-        if let Some(dur) = self.playback.borrow().cached_duration() {
-            return Some(dur);
+        if let Some(duration) = self.playback.borrow().cached_duration() {
+            return Some(duration);
         }
-        let dur = self
+        let duration = self
             .playbin
             .query_duration::<gst::ClockTime>()?
             .seconds_f64();
-        if dur <= 0.0 {
+        if duration <= 0.0 {
             return None;
         }
-        self.playback.borrow_mut().cache_duration(dur);
-        Some(dur)
+        self.playback.borrow_mut().cache_duration(duration);
+        Some(duration)
     }
 
     /// Seek by `delta` seconds, clamped to the stream. Deltas stack: they
     /// are measured from the pending target, so hammering the seek key
     /// moves the full distance instead of repeating one 5-second jump.
-    pub fn seek_by(&self, delta: f64) {
+    pub(crate) fn seek_by(&self, delta: f64) {
         expire_seek(&self.playbin, &self.playback, &self.on_event);
-        let Some((pos, dur)) = self.progress() else {
+        let Some((position, duration)) = self.progress() else {
             return;
         };
-        self.seek_to((pos + delta).clamp(0.0, dur));
+        self.seek_to((position + delta).clamp(0.0, duration));
     }
 
     /// Seek to `fraction` (0..1) of the duration.
-    pub fn seek_fraction(&self, fraction: f64) {
+    pub(crate) fn seek_fraction(&self, fraction: f64) {
         expire_seek(&self.playbin, &self.playback, &self.on_event);
-        let Some(dur) = self.duration() else {
+        let Some(duration) = self.duration() else {
             return;
         };
-        self.seek_to(dur * fraction.clamp(0.0, 1.0));
+        self.seek_to(duration * fraction.clamp(0.0, 1.0));
     }
 
     /// Keeps at most one seek in flight; a request that arrives during
     /// one supersedes any other waiting request (see `SeekState`).
-    fn seek_to(&self, secs: f64) {
+    fn seek_to(&self, seconds: f64) {
         expire_seek(&self.playbin, &self.playback, &self.on_event);
-        let request = SeekRequest::new(secs, self.playback_rate());
+        let request = SeekRequest::new(seconds, self.playback_rate());
         let issue_now = self.playback.borrow_mut().request_seek(request);
         if issue_now {
             issue_seek_with_feedback(&self.seek_target, &self.playback, request, &self.on_event);
@@ -767,7 +766,7 @@ impl Player {
 
     /// The requested playback rate, including a coalesced change waiting
     /// behind an accurate seek.
-    pub fn playback_rate(&self) -> f64 {
+    pub(crate) fn playback_rate(&self) -> f64 {
         self.playback.borrow().requested_rate()
     }
 
@@ -776,7 +775,7 @@ impl Player {
     /// playbin3/scaletempo path accepts an instant-rate request but leaves its
     /// audio segment unable to handle the next time-format seek, so that path
     /// is not compatible with the required seeking and looping behavior.
-    pub fn set_playback_rate(&self, rate: f64) -> Result<f64, PlaybackRateError> {
+    pub(crate) fn set_playback_rate(&self, rate: f64) -> Result<f64, PlaybackRateError> {
         expire_seek(&self.playbin, &self.playback, &self.on_event);
         if !PLAYBACK_RATES
             .iter()
@@ -814,7 +813,7 @@ impl Player {
     }
 
     /// Restart from the beginning (EOS loop, FR-10.3).
-    pub fn rewind(&self) -> Result<(), PlayerError> {
+    pub(crate) fn rewind(&self) -> Result<(), PlayerError> {
         expire_seek(&self.playbin, &self.playback, &self.on_event);
         // EOS has stopped advancing, even if the pipeline still says Playing.
         self.playback.borrow_mut().set_playing(false);
@@ -827,21 +826,21 @@ impl Player {
 
     /// Set the starting volume from config (FR-8.2). The pipeline is
     /// reused across videos, so this only needs applying once.
-    pub fn set_volume(&self, volume: f64) {
+    pub(crate) fn set_volume(&self, volume: f64) {
         let volume = volume.clamp(0.0, VOLUME_MAX);
         self.playbin.set_property("volume", volume);
         crate::applog!("player: volume {:.0}%", volume * 100.0);
     }
 
     /// Change volume by `delta`; returns the new volume (0..=1.5).
-    pub fn add_volume(&self, delta: f64) -> f64 {
+    pub(crate) fn add_volume(&self, delta: f64) -> f64 {
         let vol = (self.playbin.property::<f64>("volume") + delta).clamp(0.0, VOLUME_MAX);
         self.playbin.set_property("volume", vol);
         vol
     }
 
     /// Toggle mute; returns true when now muted.
-    pub fn toggle_mute(&self) -> bool {
+    pub(crate) fn toggle_mute(&self) -> bool {
         let muted = !self.playbin.property::<bool>("mute");
         self.playbin.set_property("mute", muted);
         crate::applog!("player: mute {}", muted);

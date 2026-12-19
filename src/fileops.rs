@@ -12,14 +12,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use gtk4::gio;
 use gtk4::gio::prelude::*;
-use gtk4::glib;
+use gtk4::{gio, glib};
 
 use gufo_common::orientation::Rotation;
 
 #[derive(Debug)]
-pub struct TrashError {
+pub(crate) struct TrashError {
     path: PathBuf,
     source: glib::Error,
 }
@@ -42,7 +41,7 @@ impl std::error::Error for TrashError {
 }
 
 #[derive(Debug)]
-pub enum RestoreError {
+pub(crate) enum RestoreError {
     NotFound(PathBuf),
     DestinationExists(PathBuf),
     Move {
@@ -96,7 +95,7 @@ impl std::error::Error for RestoreError {
 }
 
 #[derive(Debug)]
-pub enum SaveRotationError {
+pub(crate) enum SaveRotationError {
     Editor {
         path: PathBuf,
         source: Box<glycin::ErrorCtx>,
@@ -119,7 +118,7 @@ pub enum SaveRotationError {
 }
 
 #[derive(Debug)]
-pub enum SaveRotationOutcome {
+pub(crate) enum SaveRotationOutcome {
     Saved,
     DurabilityUncertain(std::io::Error),
 }
@@ -170,7 +169,7 @@ impl std::error::Error for SaveRotationError {
 }
 
 /// MIME types the sandboxed editors can rewrite (queried once).
-pub async fn editable_mime_types() -> BTreeSet<String> {
+pub(crate) async fn editable_mime_types() -> BTreeSet<String> {
     glycin::EditableImage::supported_formats()
         .await
         .keys()
@@ -181,7 +180,7 @@ pub async fn editable_mime_types() -> BTreeSet<String> {
 /// The exact payload moved by one Trash operation. Holding its descriptor keeps
 /// its inode from being reused while Undo is offered, including after emptying Trash.
 #[derive(Debug, Clone)]
-pub struct TrashedFile {
+pub(crate) struct TrashedFile {
     original: PathBuf,
     file: PathBuf,
     info: PathBuf,
@@ -220,7 +219,7 @@ thread_local! {
 
 /// GIO moves within a filesystem, preserving identity. A successful move whose
 /// receipt cannot be identified still succeeds, but must not offer ambiguous Undo.
-pub async fn trash(path: &Path) -> Result<Option<TrashedFile>, TrashError> {
+pub(crate) async fn trash(path: &Path) -> Result<Option<TrashedFile>, TrashError> {
     #[cfg(test)]
     if let Some(gate) = TRASH_FAILURE_TEST.with(|state| state.borrow().clone()) {
         gate.future().await;
@@ -431,7 +430,7 @@ fn find_trashed_files(orig: &Path, trash_dirs: &[TrashDirectory]) -> Vec<(PathBu
         };
         for entry in entries.flatten() {
             let info_path = entry.path();
-            if info_path.extension().and_then(|e| e.to_str()) != Some("trashinfo") {
+            if info_path.extension().and_then(|ext| ext.to_str()) != Some("trashinfo") {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(&info_path) else {
@@ -439,8 +438,8 @@ fn find_trashed_files(orig: &Path, trash_dirs: &[TrashDirectory]) -> Vec<(PathBu
             };
             let mut path = None;
             for line in text.lines() {
-                if let Some(v) = line.strip_prefix("Path=") {
-                    path = Some(percent_decode(v));
+                if let Some(value) = line.strip_prefix("Path=") {
+                    path = Some(percent_decode(value));
                 }
             }
             let Some(path) = path else { continue };
@@ -498,22 +497,23 @@ fn mount_topdir(path: &Path) -> Option<PathBuf> {
 }
 
 /// Decode %XX escapes in trashinfo Path values.
-fn percent_decode(s: &str) -> PathBuf {
+fn percent_decode(input: &str) -> PathBuf {
     use std::os::unix::ffi::OsStringExt;
-    let bytes = s.as_bytes();
+    let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(high), Some(low)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2]))
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
         {
             out.push((high << 4) | low);
-            i += 3;
+            index += 3;
             continue;
         }
-        out.push(bytes[i]);
-        i += 1;
+        out.push(bytes[index]);
+        index += 1;
     }
     PathBuf::from(std::ffi::OsString::from_vec(out))
 }
@@ -531,7 +531,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 /// sandboxed editor. JPEG rotations are accepted only when Glycin guarantees
 /// no pixel re-encode; every edit is staged and atomically installed
 /// (FR-5.4/5.5).
-pub async fn save_rotation(
+pub(crate) async fn save_rotation(
     path: &Path,
     mime: &str,
     cw_quarter_turns: u8,

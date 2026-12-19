@@ -7,54 +7,54 @@
 
 use gtk4 as gtk;
 
-use gtk::cairo;
-use gtk::graphene;
 use gtk::prelude::*;
+use gtk::{cairo, graphene};
 
-pub const MAX_SHAPES: usize = 128;
+pub(crate) const MAX_SHAPES: usize = 128;
 const MAX_UNDO_OPERATIONS: usize = 256;
 const MAX_RETAINED_SHAPES: usize = MAX_SHAPES * 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tool {
+pub(crate) enum Tool {
     Box,
     Arrow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Point {
+pub(crate) struct Point {
     pub x: f64,
     pub y: f64,
 }
 
 impl Point {
-    pub const fn new(x: f64, y: f64) -> Self {
+    pub(crate) const fn new(x: f64, y: f64) -> Self {
         Self { x, y }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Shape {
+pub(crate) struct Shape {
     pub tool: Tool,
     pub start: Point,
     pub end: Point,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Status {
+pub(crate) struct Status {
     pub tool: Tool,
     pub shape_count: usize,
     pub can_undo: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommitResult {
+pub(crate) enum CommitResult {
     Added,
     TooSmall,
 }
 
+/// Bounded Quick Markup editing state for the active image, keeping undo history in memory only.
 #[derive(Clone)]
-pub struct Session {
+pub(crate) struct Session {
     tool: Tool,
     shapes: Vec<Shape>,
     draft: Option<Shape>,
@@ -79,7 +79,7 @@ impl Default for Session {
 }
 
 impl Session {
-    pub fn status(&self) -> Status {
+    pub(crate) fn status(&self) -> Status {
         Status {
             tool: self.tool,
             shape_count: self.shapes.len(),
@@ -87,12 +87,12 @@ impl Session {
         }
     }
 
-    pub fn set_tool(&mut self, tool: Tool) {
+    pub(crate) fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
         self.draft = None;
     }
 
-    pub fn begin(&mut self, point: Point) -> bool {
+    pub(crate) fn begin(&mut self, point: Point) -> bool {
         if self.shapes.len() >= MAX_SHAPES {
             return false;
         }
@@ -104,13 +104,13 @@ impl Session {
         true
     }
 
-    pub fn update(&mut self, point: Point) {
+    pub(crate) fn update(&mut self, point: Point) {
         if let Some(draft) = &mut self.draft {
             draft.end = point;
         }
     }
 
-    pub fn commit(&mut self, minimum_distance: f64) -> CommitResult {
+    pub(crate) fn commit(&mut self, minimum_distance: f64) -> CommitResult {
         let Some(draft) = self.draft.take() else {
             return CommitResult::TooSmall;
         };
@@ -125,15 +125,15 @@ impl Session {
         CommitResult::Added
     }
 
-    pub fn cancel_draft(&mut self) -> bool {
+    pub(crate) fn cancel_draft(&mut self) -> bool {
         self.draft.take().is_some()
     }
 
-    pub fn has_draft(&self) -> bool {
+    pub(crate) fn has_draft(&self) -> bool {
         self.draft.is_some()
     }
 
-    pub fn undo(&mut self) -> bool {
+    pub(crate) fn undo(&mut self) -> bool {
         if self.cancel_draft() {
             return true;
         }
@@ -149,7 +149,7 @@ impl Session {
         true
     }
 
-    pub fn clear(&mut self) -> bool {
+    pub(crate) fn clear(&mut self) -> bool {
         let changed = !self.shapes.is_empty() || self.draft.is_some();
         if !self.shapes.is_empty() {
             self.undo
@@ -185,7 +185,7 @@ impl Session {
 
 /// Append every committed shape and the current draft to `snapshot`.
 /// `display_scale` maps one source-image pixel to snapshot coordinates.
-pub fn append(
+pub(crate) fn append(
     snapshot: &gtk::Snapshot,
     session: &Session,
     source_size: (f64, f64),

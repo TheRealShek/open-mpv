@@ -46,7 +46,7 @@ fn main() -> gtk::glib::ExitCode {
         let get_app = get_app.clone();
         move |gtk_app, files, _hint| {
             let app = get_app(gtk_app);
-            match files.first().and_then(|f| f.path()) {
+            match files.first().and_then(|file| file.path()) {
                 Some(path) => app.open_path(&path),
                 None => app.present_default(),
             }
