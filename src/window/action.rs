@@ -93,7 +93,7 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub const fn sign(self) -> i8 {
+    pub(super) const fn sign(self) -> i8 {
         match self {
             Self::Backward => -1,
             Self::Forward => 1,
@@ -110,7 +110,7 @@ pub(super) enum PanDirection {
 }
 
 impl PanDirection {
-    pub const fn delta(self) -> (i32, i32) {
+    pub(super) const fn delta(self) -> (i32, i32) {
         match self {
             Self::Right => (1, 0),
             Self::Left => (-1, 0),
@@ -127,7 +127,7 @@ pub(super) enum QuarterTurn {
 }
 
 impl QuarterTurn {
-    pub const fn count(self) -> i8 {
+    pub(super) const fn count(self) -> i8 {
         match self {
             Self::Clockwise => 1,
             Self::Counterclockwise => -1,
@@ -145,7 +145,7 @@ impl PlaybackRate {
             .then_some(Self(rate))
     }
 
-    pub const fn get(self) -> f64 {
+    pub(super) const fn get(self) -> f64 {
         self.0
     }
 }
@@ -199,7 +199,7 @@ pub(super) enum Command {
 }
 
 impl Action {
-    pub const CONFIGURABLE: &'static [(Action, &'static str)] = &[
+    pub(super) const CONFIGURABLE: &'static [(Action, &'static str)] = &[
         (Self::OpenFile, "Open a file"),
         (Self::OpenFolder, "Open a folder"),
         (Self::ShowInFiles, "Show the source file in Files"),
@@ -251,7 +251,7 @@ impl Action {
         (Self::Escape, ""),
     ];
 
-    pub const DEFAULT_BINDS: &'static [(&'static str, Action)] = &[
+    pub(super) const DEFAULT_BINDS: &'static [(&'static str, Action)] = &[
         ("<Control>o", Self::OpenFile),
         ("<Control><Shift>o", Self::OpenFolder),
         ("<Control><Alt>f", Self::ShowInFiles),
@@ -304,10 +304,10 @@ impl Action {
 
     /// Stateful, menu-only GActions use the same vocabulary and policy but
     /// are not configurable keybinding names or help rows.
-    pub const PARAMETERIZED: &'static [Action] =
+    pub(super) const PARAMETERIZED: &'static [Action] =
         &[Self::SubtitleSelect, Self::AudioSelect, Self::SpeedSet];
 
-    pub const fn name(self) -> &'static str {
+    pub(super) const fn name(self) -> &'static str {
         match self {
             Self::OpenFile => "open-file",
             Self::OpenFolder => "open-folder",
@@ -358,26 +358,24 @@ impl Action {
         }
     }
 
-    pub fn detailed_name(self) -> String {
+    pub(super) fn detailed_name(self) -> String {
         format!("win.{}", self.name())
     }
 
-    pub fn parse(name: &str) -> Option<Self> {
+    pub(super) fn parse(name: &str) -> Option<Self> {
         Self::CONFIGURABLE
             .iter()
             .find_map(|(action, _)| (action.name() == name).then_some(*action))
     }
 
-    pub fn all() -> impl Iterator<Item = Self> {
+    pub(super) fn all() -> impl Iterator<Item = Self> {
         Self::CONFIGURABLE
             .iter()
             .map(|(action, _)| *action)
             .chain(Self::PARAMETERIZED.iter().copied())
     }
 
-    pub fn resolve(self, state: WorkspaceState) -> Option<Command> {
-        use Action as A;
-        use Command as C;
+    pub(super) fn resolve(self, state: WorkspaceState) -> Option<Command> {
         let media = state.media;
         let viewing = matches!(
             media,
@@ -386,45 +384,45 @@ impl Action {
         let video = media == Media::Video;
         let image = matches!(media, Media::Image { .. } | Media::AnimatedImage);
         let normal = !state.marking;
-        Some(match self {
-            A::OpenFile if normal => C::OpenFile,
-            A::OpenFolder if normal => C::OpenFolder,
-            A::ShowInFiles if normal && state.can_handoff => C::ShowInFiles,
-            A::OpenWith if normal && state.can_handoff => C::OpenWith,
-            A::Right if state.pannable => C::Pan(PanDirection::Right),
-            A::Left if state.pannable => C::Pan(PanDirection::Left),
-            A::Up if state.pannable => C::Pan(PanDirection::Up),
-            A::Down if state.pannable => C::Pan(PanDirection::Down),
-            A::Right if normal && state.has_navigation => C::Next,
-            A::Left if normal && state.has_navigation => C::Previous,
-            A::Up if normal && video => C::ChangeVolume(Step::Forward),
-            A::Down if normal && video => C::ChangeVolume(Step::Backward),
-            A::Next if normal && state.has_navigation => C::Next,
-            A::Previous if normal && state.has_navigation => C::Previous,
-            A::First if normal && state.has_navigation => C::First,
-            A::Last if normal && state.has_navigation => C::Last,
-            A::PlayPause if media == Media::AnimatedImage => C::ToggleAnimation,
-            A::PlayPause if video => C::TogglePlayback,
-            A::PlayPause if normal && state.has_navigation => C::Next,
-            A::SeekBack if video && normal => C::Seek(Step::Backward),
-            A::SeekForward if video && normal => C::Seek(Step::Forward),
-            A::SpeedDown if video && normal => C::StepSpeed(Step::Backward),
-            A::SpeedUp if video && normal => C::StepSpeed(Step::Forward),
-            A::SpeedReset if video && normal => C::ResetSpeed,
-            A::Mute if video && normal => C::ToggleMute,
-            A::SubtitleOpen if video && normal => C::OpenSubtitle,
-            A::SubtitleToggle if video && normal => C::ToggleSubtitles,
-            A::SubtitleCycle if video && normal => C::CycleSubtitles,
-            A::VolumeUp if video && normal => C::ChangeVolume(Step::Forward),
-            A::VolumeDown if video && normal => C::ChangeVolume(Step::Backward),
-            A::ZoomIn if viewing => C::ZoomIn,
-            A::ZoomOut if viewing => C::ZoomOut,
-            A::ZoomFit if viewing => C::ZoomFit,
-            A::ZoomActual if viewing => C::ZoomActual,
-            A::ZoomToggle if viewing => C::ZoomToggle,
-            A::RotateClockwise if image => C::Rotate(QuarterTurn::Clockwise),
-            A::RotateCounterclockwise if image => C::Rotate(QuarterTurn::Counterclockwise),
-            A::Markup
+        let command = match self {
+            Self::OpenFile if normal => Command::OpenFile,
+            Self::OpenFolder if normal => Command::OpenFolder,
+            Self::ShowInFiles if normal && state.can_handoff => Command::ShowInFiles,
+            Self::OpenWith if normal && state.can_handoff => Command::OpenWith,
+            Self::Right if state.pannable => Command::Pan(PanDirection::Right),
+            Self::Left if state.pannable => Command::Pan(PanDirection::Left),
+            Self::Up if state.pannable => Command::Pan(PanDirection::Up),
+            Self::Down if state.pannable => Command::Pan(PanDirection::Down),
+            Self::Right if normal && state.has_navigation => Command::Next,
+            Self::Left if normal && state.has_navigation => Command::Previous,
+            Self::Up if normal && video => Command::ChangeVolume(Step::Forward),
+            Self::Down if normal && video => Command::ChangeVolume(Step::Backward),
+            Self::Next if normal && state.has_navigation => Command::Next,
+            Self::Previous if normal && state.has_navigation => Command::Previous,
+            Self::First if normal && state.has_navigation => Command::First,
+            Self::Last if normal && state.has_navigation => Command::Last,
+            Self::PlayPause if media == Media::AnimatedImage => Command::ToggleAnimation,
+            Self::PlayPause if video => Command::TogglePlayback,
+            Self::PlayPause if normal && state.has_navigation => Command::Next,
+            Self::SeekBack if video && normal => Command::Seek(Step::Backward),
+            Self::SeekForward if video && normal => Command::Seek(Step::Forward),
+            Self::SpeedDown if video && normal => Command::StepSpeed(Step::Backward),
+            Self::SpeedUp if video && normal => Command::StepSpeed(Step::Forward),
+            Self::SpeedReset if video && normal => Command::ResetSpeed,
+            Self::Mute if video && normal => Command::ToggleMute,
+            Self::SubtitleOpen if video && normal => Command::OpenSubtitle,
+            Self::SubtitleToggle if video && normal => Command::ToggleSubtitles,
+            Self::SubtitleCycle if video && normal => Command::CycleSubtitles,
+            Self::VolumeUp if video && normal => Command::ChangeVolume(Step::Forward),
+            Self::VolumeDown if video && normal => Command::ChangeVolume(Step::Backward),
+            Self::ZoomIn if viewing => Command::ZoomIn,
+            Self::ZoomOut if viewing => Command::ZoomOut,
+            Self::ZoomFit if viewing => Command::ZoomFit,
+            Self::ZoomActual if viewing => Command::ZoomActual,
+            Self::ZoomToggle if viewing => Command::ZoomToggle,
+            Self::RotateClockwise if image => Command::Rotate(QuarterTurn::Clockwise),
+            Self::RotateCounterclockwise if image => Command::Rotate(QuarterTurn::Counterclockwise),
+            Self::Markup
                 if matches!(
                     media,
                     Media::Image {
@@ -432,33 +430,75 @@ impl Action {
                     }
                 ) || state.marking =>
             {
-                C::ToggleMarkup
+                Command::ToggleMarkup
             }
-            A::MarkupBox if state.marking => C::MarkupBox,
-            A::MarkupArrow if state.marking => C::MarkupArrow,
-            A::MarkupCopy if state.markup_can_copy => C::CopyMarkup,
-            A::MarkupClear if state.marking && state.markup_shapes => C::ClearMarkup,
-            A::Save if image && state.can_save && normal => C::Save,
-            A::Trash
+            Self::MarkupBox if state.marking => Command::MarkupBox,
+            Self::MarkupArrow if state.marking => Command::MarkupArrow,
+            Self::MarkupCopy if state.markup_can_copy => Command::CopyMarkup,
+            Self::MarkupClear if state.marking && state.markup_shapes => Command::ClearMarkup,
+            Self::Save if image && state.can_save && normal => Command::Save,
+            Self::Trash
                 if !matches!(media, Media::Empty | Media::Loading) && state.can_trash && normal =>
             {
-                C::Trash
+                Command::Trash
             }
-            A::Undo if state.markup_can_undo => C::MarkupUndo,
-            A::Undo if normal && state.can_undo_trash => C::TrashUndo,
-            A::Fullscreen => C::ToggleFullscreen,
-            A::Help => C::ToggleHelp,
-            A::Close => C::Close,
-            A::Escape if state.markup_draft => C::CancelMarkupDraft,
-            A::Escape if state.marking => C::CancelMarkup,
-            A::Escape if state.help_visible => C::HideHelp,
-            A::Escape if state.fullscreen => C::LeaveFullscreen,
-            A::Escape => C::Close,
-            _ => return None,
-        })
+            Self::Undo if state.markup_can_undo => Command::MarkupUndo,
+            Self::Undo if normal && state.can_undo_trash => Command::TrashUndo,
+            Self::Fullscreen => Command::ToggleFullscreen,
+            Self::Help => Command::ToggleHelp,
+            Self::Close => Command::Close,
+            Self::Escape if state.markup_draft => Command::CancelMarkupDraft,
+            Self::Escape if state.marking => Command::CancelMarkup,
+            Self::Escape if state.help_visible => Command::HideHelp,
+            Self::Escape if state.fullscreen => Command::LeaveFullscreen,
+            Self::Escape => Command::Close,
+            Self::OpenFile
+            | Self::OpenFolder
+            | Self::ShowInFiles
+            | Self::OpenWith
+            | Self::Right
+            | Self::Left
+            | Self::Up
+            | Self::Down
+            | Self::Next
+            | Self::Previous
+            | Self::First
+            | Self::Last
+            | Self::PlayPause
+            | Self::SeekBack
+            | Self::SeekForward
+            | Self::SpeedDown
+            | Self::SpeedUp
+            | Self::SpeedReset
+            | Self::Mute
+            | Self::SubtitleOpen
+            | Self::SubtitleToggle
+            | Self::SubtitleCycle
+            | Self::VolumeUp
+            | Self::VolumeDown
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomFit
+            | Self::ZoomActual
+            | Self::ZoomToggle
+            | Self::RotateClockwise
+            | Self::RotateCounterclockwise
+            | Self::Markup
+            | Self::MarkupBox
+            | Self::MarkupArrow
+            | Self::MarkupCopy
+            | Self::MarkupClear
+            | Self::Save
+            | Self::Trash
+            | Self::Undo
+            | Self::SubtitleSelect
+            | Self::AudioSelect
+            | Self::SpeedSet => return None,
+        };
+        Some(command)
     }
 
-    pub fn resolve_subtitle(
+    pub(super) fn resolve_subtitle(
         self,
         state: WorkspaceState,
         choice: SubtitleChoice,
@@ -467,19 +507,23 @@ impl Action {
             .then_some(Command::SelectSubtitle(choice))
     }
 
-    pub fn resolve_audio(self, state: WorkspaceState, choice: AudioChoice) -> Option<Command> {
+    pub(super) fn resolve_audio(
+        self,
+        state: WorkspaceState,
+        choice: AudioChoice,
+    ) -> Option<Command> {
         (self == Self::AudioSelect && self.parameterized_available(state) == Some(true))
             .then_some(Command::SelectAudio(choice))
     }
 
-    pub fn resolve_speed(self, state: WorkspaceState, rate: f64) -> Option<Command> {
+    pub(super) fn resolve_speed(self, state: WorkspaceState, rate: f64) -> Option<Command> {
         (self == Self::SpeedSet && self.parameterized_available(state) == Some(true))
             .then(|| PlaybackRate::new(rate))
             .flatten()
             .map(Command::SetSpeed)
     }
 
-    pub fn enabled(self, state: WorkspaceState) -> bool {
+    pub(super) fn enabled(self, state: WorkspaceState) -> bool {
         self.parameterized_available(state)
             .unwrap_or_else(|| self.resolve(state).is_some())
     }

@@ -12,11 +12,9 @@ use std::time::{Duration, SystemTime};
 
 use gtk4 as gtk;
 
-use gtk::gdk;
-use gtk::gio;
-use gtk::glib;
 use gtk::glib::clone;
 use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
 
 use crate::annotation::{MAX_SHAPES, Status as MarkupStatus, Tool as MarkupTool};
 use crate::config::{self, Config, FitMode, SubtitleMode};
@@ -87,6 +85,16 @@ enum Arrival {
     Direct,
     Refresh,
     Step { direction: Direction, budget: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SaveBlockReason {
+    Detached,
+    UnsupportedMime,
+    Svg,
+    Animated,
+    Video,
+    NothingToSave,
 }
 
 /// The mutually exclusive states of the media area. Keeping the path,
@@ -182,7 +190,7 @@ impl SubtitleRequest {
     }
 }
 
-pub struct App {
+pub(crate) struct App {
     pub win: gtk::ApplicationWindow,
     cfg: Config,
     view: ImageView,
@@ -303,7 +311,7 @@ impl App {
 
     /// Entry point for CLI, desktop launch, single-instance forwards and
     /// drag-and-drop (FR-1).
-    pub fn open_path(self: &Rc<Self>, path: &Path) {
+    pub(crate) fn open_path(self: &Rc<Self>, path: &Path) {
         crate::applog!("open: {}", path.display());
         if self.shutting_down.get() {
             return;
@@ -493,7 +501,7 @@ impl App {
 
     /// Request activation only for startup and deliberate opens/activation.
     /// Async presentation updates may size the window but must never raise it.
-    pub fn present_default(&self) {
+    pub(crate) fn present_default(&self) {
         if !self.presented.get() {
             self.win.set_default_size(800, 600);
             self.presented.set(true);
@@ -1112,10 +1120,10 @@ impl App {
         self.fit_seek_bar();
         // Button icons before the progress bail-out below: a video whose
         // duration is not known yet still has a truthful play state.
-        if let Some(p) = self.player.borrow().as_ref() {
+        if let Some(player) = self.player.borrow().as_ref() {
             set_icon(
                 &self.play_btn,
-                if p.is_playing() {
+                if player.is_playing() {
                     "open-mpv-media-playback-pause-symbolic"
                 } else {
                     "open-mpv-media-playback-start-symbolic"
@@ -1123,29 +1131,33 @@ impl App {
             );
             set_icon(
                 &self.mute_btn,
-                if p.is_muted() {
+                if player.is_muted() {
                     "open-mpv-audio-volume-muted-symbolic"
                 } else {
                     "open-mpv-audio-volume-high-symbolic"
                 },
             );
-            self.update_playback_rate(p.playback_rate());
+            self.update_playback_rate(player.playback_rate());
         }
-        let progress = self.player.borrow().as_ref().and_then(|p| p.progress());
-        let Some((pos, dur)) = progress else {
+        let progress = self
+            .player
+            .borrow()
+            .as_ref()
+            .and_then(|player| player.progress());
+        let Some((position, duration)) = progress else {
             self.seek_bar
                 .update_property(&[gtk::accessible::Property::ValueText("Duration unknown")]);
             return;
         };
         // While the pointer holds the thumb it owns the bar's value.
-        if dur > 0.0 && !self.scrubbing.get() {
-            self.seek_bar.set_value(pos / dur);
+        if duration > 0.0 && !self.scrubbing.get() {
+            self.seek_bar.set_value(position / duration);
         }
-        let time = format!("{} / {}", format_time(pos), format_time(dur));
+        let time = format!("{} / {}", format_time(position), format_time(duration));
         if self.time_label.text() != time {
             self.time_label.set_text(&time);
         }
-        self.update_seek_value_text(dur);
+        self.update_seek_value_text(duration);
     }
 
     /// Expose the thumb target in time units rather than normalized fractions.
@@ -1755,17 +1767,17 @@ impl App {
 
     fn schedule_decodes(
         self: &Rc<Self>,
-        idx: usize,
+        index: usize,
         foreground: Option<(PathBuf, (u64, Arrival))>,
     ) {
         let neighbors: Vec<PathBuf> = {
             let navigation = self.navigation.borrow();
-            [idx.checked_sub(1), Some(idx + 1)]
+            [index.checked_sub(1), Some(index + 1)]
                 .into_iter()
                 .flatten()
-                .filter_map(|i| navigation.get(i))
+                .filter_map(|neighbor_index| navigation.get(neighbor_index))
                 // Videos are streamed, never pre-decoded (FR-10.2).
-                .filter(|p| !config::is_video(p))
+                .filter(|path| !config::is_video(path))
                 .map(Path::to_path_buf)
                 .collect()
         };
@@ -1973,8 +1985,8 @@ impl App {
     /// place the filename is ever shown.
     fn set_current_name(&self, path: Option<&Path>) {
         let name = path
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy());
+            .and_then(|path| path.file_name())
+            .map(|file_name| file_name.to_string_lossy());
         self.name_label.set_text(name.as_deref().unwrap_or(""));
         self.name_label.set_tooltip_text(name.as_deref());
         self.set_control_visible(&self.info_bar, name.is_some());
@@ -2198,7 +2210,7 @@ impl App {
     }
 
     fn save_rotation(self: &Rc<Self>) {
-        if !self.save_availability().0 {
+        if !self.can_save() {
             return;
         }
         let rotation = self.view.rotation();
@@ -2274,35 +2286,71 @@ impl App {
 
     /// Return the domain-derived availability and explanation for Rotate
     /// Save. The GIO action mirrors this result; it is never its source.
-    fn save_availability(&self) -> (bool, String) {
+    fn save_block_reason(&self) -> Option<SaveBlockReason> {
         let media = self.media.borrow();
-        let reason = match &*media {
-            MediaState::Image { detached: true, .. } => Some("Source moved or removed".into()),
+        match &*media {
+            MediaState::Image { detached: true, .. } => Some(SaveBlockReason::Detached),
             MediaState::Image { decoded, mime, .. }
                 if matches!(&**decoded, Decoded::Static { .. }) =>
             {
                 if self.editable_mimes.borrow().contains(mime) {
                     None
                 } else {
-                    Some(format!("{mime} images cannot be written back"))
+                    Some(SaveBlockReason::UnsupportedMime)
                 }
             }
             MediaState::Image { decoded, .. } if matches!(&**decoded, Decoded::Svg { .. }) => {
-                Some("SVG rotation is view-only — the file is never rewritten".into())
+                Some(SaveBlockReason::Svg)
             }
             MediaState::Image { decoded, .. } if matches!(&**decoded, Decoded::Animated { .. }) => {
-                Some("Animated images can only be rotated in the view".into())
+                Some(SaveBlockReason::Animated)
             }
-            MediaState::Video(_) => Some("Video cannot be rotated and saved".into()),
-            _ => Some("Nothing to save".into()),
-        };
-        drop(media);
-        let saving = self.operations.borrow().is_saving();
-        let enabled = !saving
+            MediaState::Video(_) => Some(SaveBlockReason::Video),
+            MediaState::Empty
+            | MediaState::Loading { .. }
+            | MediaState::Image { .. }
+            | MediaState::Error(_) => Some(SaveBlockReason::NothingToSave),
+        }
+    }
+
+    fn is_save_enabled(&self, reason: Option<SaveBlockReason>, saving: bool) -> bool {
+        !saving
             && !self.view.is_marking_up()
-            && save_control_visible(reason.is_none(), self.view.rotation());
+            && save_control_visible(reason.is_none(), self.view.rotation())
+    }
+
+    fn can_save(&self) -> bool {
+        let reason = self.save_block_reason();
+        let saving = self.operations.borrow().is_saving();
+        self.is_save_enabled(reason, saving)
+    }
+
+    fn save_availability(&self) -> (bool, String) {
+        let reason = self.save_block_reason();
+        let saving = self.operations.borrow().is_saving();
+        let enabled = self.is_save_enabled(reason, saving);
         let tooltip = match reason {
-            Some(why) => why,
+            Some(SaveBlockReason::Detached) => "Source moved or removed".into(),
+            Some(SaveBlockReason::UnsupportedMime) => {
+                let media = self.media.borrow();
+                match &*media {
+                    MediaState::Image { mime, .. } => {
+                        format!("{mime} images cannot be written back")
+                    }
+                    MediaState::Empty
+                    | MediaState::Loading { .. }
+                    | MediaState::Video(_)
+                    | MediaState::Error(_) => "This image cannot be written back".into(),
+                }
+            }
+            Some(SaveBlockReason::Svg) => {
+                "SVG rotation is view-only — the file is never rewritten".into()
+            }
+            Some(SaveBlockReason::Animated) => {
+                "Animated images can only be rotated in the view".into()
+            }
+            Some(SaveBlockReason::Video) => "Video cannot be rotated and saved".into(),
+            Some(SaveBlockReason::NothingToSave) => "Nothing to save".into(),
             None if saving => "A rotation is already being saved".into(),
             None if enabled => "Save rotation to file".into(),
             // Editable, but nothing has been rotated yet.
@@ -2432,9 +2480,9 @@ impl App {
         {
             return;
         }
-        for w in &self.chrome {
-            w.add_css_class("invisible");
-            w.set_can_target(false);
+        for widget in &self.chrome {
+            widget.add_css_class("invisible");
+            widget.set_can_target(false);
         }
         // The pointer goes with them; the chrome had to be marked hidden
         // first, since that is what update_cursor reads.
@@ -2445,14 +2493,18 @@ impl App {
 
     /// Flash the current video position after a seek (FR-10.5).
     fn flash_progress(self: &Rc<Self>) {
-        if let Some((pos, dur)) = self.with_video(Player::progress).flatten() {
-            self.flash(&format!("{} / {}", format_time(pos), format_time(dur)));
+        if let Some((position, duration)) = self.with_video(Player::progress).flatten() {
+            self.flash(&format!(
+                "{} / {}",
+                format_time(position),
+                format_time(duration)
+            ));
         }
     }
 
     fn change_volume(self: &Rc<Self>, delta: f64) {
-        if let Some(v) = self.with_video(|p| p.add_volume(delta)) {
-            self.flash(&format!("Volume {:.0}%", v * 100.0));
+        if let Some(volume) = self.with_video(|player| player.add_volume(delta)) {
+            self.flash(&format!("Volume {:.0}%", volume * 100.0));
         }
     }
 
@@ -2601,7 +2653,7 @@ impl App {
             markup_can_copy: markup.is_some_and(|status| status.shape_count > 0)
                 && !self.view.markup_has_draft(),
             markup_can_undo: markup.is_some_and(|status| status.can_undo),
-            can_save: self.save_availability().0,
+            can_save: self.can_save(),
             can_undo_trash: !self.media.borrow().detached() && self.operations.borrow().has_undo(),
             help_visible: self.help_scroll.get_visible(),
             fullscreen: self.win.is_fullscreen(),

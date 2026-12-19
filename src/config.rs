@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+/// Primary sort key for the folder navigation set (FR-3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SortOrder {
+pub(crate) enum SortOrder {
     Name,
     Date,
 }
@@ -19,25 +20,28 @@ pub enum SortOrder {
 /// the key because the useful direction differs — names read naturally
 /// ascending, dates newest-first (FR-3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Sort {
+pub(crate) struct Sort {
     pub order: SortOrder,
     pub reverse: bool,
 }
 
+/// Initial zoom mode when opening media (FR-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FitMode {
+pub(crate) enum FitMode {
     Fit,
     Actual,
 }
 
+/// Whether matching video subtitle sidecars attach automatically on open (FR-10.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SubtitleMode {
+pub(crate) enum SubtitleMode {
     Auto,
     Off,
 }
 
+/// Loaded user configuration and keybindings; defaults remain safe if the file is absent or malformed.
 #[derive(Debug, Clone)]
-pub struct Config {
+pub(crate) struct Config {
     pub background: String,
     pub sort: Sort,
     pub wrap: bool,
@@ -89,7 +93,7 @@ impl Default for Config {
 
 impl Config {
     /// Load from the default path, falling back to defaults if absent.
-    pub fn load() -> Config {
+    pub(crate) fn load() -> Config {
         let path = gtk4::glib::user_config_dir().join("open-mpv/open-mpv.conf");
         Self::load_path(&path)
     }
@@ -119,7 +123,7 @@ impl Config {
         }
     }
 
-    pub fn parse(text: &str, origin: &str) -> Config {
+    pub(crate) fn parse(text: &str, origin: &str) -> Config {
         let mut cfg = Config::default();
         for (lineno, raw) in text.lines().enumerate() {
             let line = raw.trim();
@@ -219,7 +223,7 @@ fn warn(origin: &str, lineno: usize, line: &str, msg: &str) {
 /// before the first frame and a D-Bus round trip there would eat the
 /// cold-start budget (NFR-1.1). `format_list_covers_installed_loaders`
 /// fails the build's tests if the loader set ever outgrows this.
-pub const IMAGE_EXTENSIONS: &[&str] = &[
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "apng", "webp", "avif", "avifs", "bmp", "gif", "svg", "svgz", "heic",
     "heif", "hif", "jxl", "tif", "tiff", "jp2", "jpg2", "j2c", "jpc", "j2k", "ico", "cur", "tga",
     "qoi", "exr", "dds", "pnm", "pbm", "pgm", "ppm", "xbm", "xpm",
@@ -228,42 +232,48 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
 /// Video containers routed to the GStreamer player instead of glycin
 /// (FR-10.1). The codec set inside is whatever the installed hardware and
 /// software GStreamer plugins decode.
-pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mkv", "webm", "mov", "avi"];
+pub(crate) const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mkv", "webm", "mov", "avi"];
 
 /// Text sidecars whose rendering is supplied by the base GStreamer stack
 /// on the target Fedora installation (FR-10.7). They are deliberately not
 /// part of `is_supported`: subtitles attach to a video and never enter the
 /// folder navigation set.
-pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "vtt"];
+pub(crate) const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "vtt"];
 
 /// True if the path has an extension we try to open (FR-2, FR-10).
-pub fn is_supported(path: &Path) -> bool {
-    is_image(path) || is_video(path)
+pub(crate) fn is_supported(path: &Path) -> bool {
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    matches_extension(extension, IMAGE_EXTENSIONS) || matches_extension(extension, VIDEO_EXTENSIONS)
 }
 
-pub fn is_image(path: &Path) -> bool {
+#[cfg(test)]
+pub(crate) fn is_image(path: &Path) -> bool {
     has_extension(path, IMAGE_EXTENSIONS)
 }
 
-pub fn is_video(path: &Path) -> bool {
+pub(crate) fn is_video(path: &Path) -> bool {
     has_extension(path, VIDEO_EXTENSIONS)
 }
 
-pub fn is_subtitle(path: &Path) -> bool {
+pub(crate) fn is_subtitle(path: &Path) -> bool {
     has_extension(path, SUBTITLE_EXTENSIONS)
 }
 
 /// Case-insensitive extension match, without lowercasing into a fresh
-/// `String` first: this runs up to twice for every entry in a directory
-/// during a folder scan, on the cold-start path (NFR-1.1).
+/// `String` first: this runs for every entry in a directory during a
+/// folder scan, on the cold-start path (NFR-1.1).
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            extensions
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(ext))
-        })
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|extension| matches_extension(extension, extensions))
+}
+
+fn matches_extension(extension: &str, extensions: &[&str]) -> bool {
+    extensions
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(extension))
 }
 
 /// GLib's timeout interval is an unsigned 32-bit count of milliseconds.

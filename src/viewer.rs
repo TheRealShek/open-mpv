@@ -12,18 +12,16 @@
 
 use gtk4 as gtk;
 
-use gtk::glib;
-use gtk::graphene;
-use gtk::gsk;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
+use gtk::{glib, graphene, gsk};
 
 use crate::annotation::{self, Point, Session, Status, Tool};
 
-pub const ZOOM_MIN: f64 = 0.05;
-pub const ZOOM_MAX: f64 = 20.0;
+pub(crate) const ZOOM_MIN: f64 = 0.05;
+pub(crate) const ZOOM_MAX: f64 = 20.0;
 /// Logical-pixel travel before either canvas pan or window move takes over.
-pub const DRAG_THRESHOLD: f64 = 6.0;
+pub(crate) const DRAG_THRESHOLD: f64 = 6.0;
 
 /// Zoom applied per wheel detent (FR-4.2).
 const ZOOM_STEP: f64 = 1.1;
@@ -127,7 +125,8 @@ enum FitPolicy {
     ScaleToViewport,
 }
 
-pub struct State {
+/// View transform state for the currently displayed paintable (zoom, pan, rotation, markup).
+pub(crate) struct State {
     paintable: Option<gtk::gdk::Paintable>,
     /// Logical pixel size of the image independent of texture resolution.
     /// For raster images this equals the texture size; for SVG it is the
@@ -165,12 +164,12 @@ impl Default for State {
 
 impl State {
     fn displayed_size(&self, source: (f64, f64), viewport: (f64, f64), scale: f64) -> (f64, f64) {
-        let z = effective_zoom(self, viewport.0, viewport.1, scale, source.0, source.1);
-        let (w, h) = (source.0 * z / scale, source.1 * z / scale);
+        let zoom = effective_zoom(self, viewport.0, viewport.1, scale, source.0, source.1);
+        let (width, height) = (source.0 * zoom / scale, source.1 * zoom / scale);
         if self.rotation % 2 == 1 {
-            (h, w)
+            (height, width)
         } else {
-            (w, h)
+            (width, height)
         }
     }
 
@@ -208,7 +207,7 @@ mod imp {
     pub(super) type Callback<T> = RefCell<Option<Box<dyn Fn(T)>>>;
 
     #[derive(Default)]
-    pub struct ImageView {
+    pub(crate) struct ImageView {
         pub(super) state: RefCell<State>,
         /// Signal connections into a live paintable (video sink); kept
         /// with their source so replacing the paintable disconnects
@@ -333,7 +332,7 @@ mod imp {
 }
 
 glib::wrapper! {
-    pub struct ImageView(ObjectSubclass<imp::ImageView>)
+    pub(crate) struct ImageView(ObjectSubclass<imp::ImageView>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
@@ -367,30 +366,50 @@ fn image_dims(state: &State, paintable: &gtk::gdk::Paintable) -> (f64, f64) {
     ))
 }
 
-fn effective_zoom(state: &State, w: f64, h: f64, scale: f64, tw: f64, th: f64) -> f64 {
-    let (rtw, rth) = if state.rotation % 2 == 1 {
-        (th, tw)
+fn effective_zoom(
+    state: &State,
+    viewport_width: f64,
+    viewport_height: f64,
+    scale: f64,
+    source_width: f64,
+    source_height: f64,
+) -> f64 {
+    let (rotated_width, rotated_height) = if state.rotation % 2 == 1 {
+        (source_height, source_width)
     } else {
-        (tw, th)
+        (source_width, source_height)
     };
     match (state.mode, state.fit_policy) {
-        (Mode::Fit, FitPolicy::DownscaleOnly) => (w * scale / rtw).min(h * scale / rth).min(1.0),
-        (Mode::Fit, FitPolicy::ScaleToViewport) => (w * scale / rtw).min(h * scale / rth),
-        (Mode::Manual(z), _) => z,
+        (Mode::Fit, FitPolicy::DownscaleOnly) => (viewport_width * scale / rotated_width)
+            .min(viewport_height * scale / rotated_height)
+            .min(1.0),
+        (Mode::Fit, FitPolicy::ScaleToViewport) => {
+            (viewport_width * scale / rotated_width).min(viewport_height * scale / rotated_height)
+        }
+        (Mode::Manual(zoom), _) => zoom,
     }
 }
 
 /// Keep the image within view: centered while it fits, no gaps past the
 /// edges once it is larger than the viewport.
-fn clamp_offset(offset: (f64, f64), rw: f64, rh: f64, w: f64, h: f64) -> (f64, f64) {
-    let clamp1 = |off: f64, size: f64, view: f64| {
+fn clamp_offset(
+    offset: (f64, f64),
+    rendered_width: f64,
+    rendered_height: f64,
+    viewport_width: f64,
+    viewport_height: f64,
+) -> (f64, f64) {
+    let clamp_axis = |axis_offset: f64, size: f64, view: f64| {
         if size <= view {
             0.0
         } else {
-            off.clamp(-(size - view) / 2.0, (size - view) / 2.0)
+            axis_offset.clamp(-(size - view) / 2.0, (size - view) / 2.0)
         }
     };
-    (clamp1(offset.0, rw, w), clamp1(offset.1, rh, h))
+    (
+        clamp_axis(offset.0, rendered_width, viewport_width),
+        clamp_axis(offset.1, rendered_height, viewport_height),
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -480,8 +499,9 @@ fn view_transform_for(
     })
 }
 
+/// Failures when rendering and copying a Quick Markup image to the clipboard.
 #[derive(Debug)]
-pub enum MarkupCopyError {
+pub(crate) enum MarkupCopyError {
     NoImage,
     NoAnnotations,
     RendererUnavailable,
@@ -489,22 +509,24 @@ pub enum MarkupCopyError {
 }
 
 impl std::fmt::Display for MarkupCopyError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoImage => write!(f, "No image is available for Quick Markup"),
-            Self::NoAnnotations => write!(f, "Draw a box or arrow before copying"),
-            Self::RendererUnavailable => write!(f, "Cannot prepare the annotated image"),
-            Self::EmptyRender => write!(f, "The annotated image could not be rendered"),
+            Self::NoImage => write!(formatter, "No image is available for Quick Markup"),
+            Self::NoAnnotations => write!(formatter, "Draw a box or arrow before copying"),
+            Self::RendererUnavailable => write!(formatter, "Cannot prepare the annotated image"),
+            Self::EmptyRender => write!(formatter, "The annotated image could not be rendered"),
         }
     }
 }
 
+impl std::error::Error for MarkupCopyError {}
+
 impl ImageView {
     fn surface_scale(&self) -> f64 {
         self.native()
-            .and_then(|n| n.surface())
-            .map(|s| s.scale())
-            .filter(|s| *s > 0.0)
+            .and_then(|native| native.surface())
+            .map(|surface| surface.scale())
+            .filter(|scale| *scale > 0.0)
             .unwrap_or(1.0)
     }
 
@@ -515,13 +537,13 @@ impl ImageView {
     /// Show a new image, resetting the view to the default fit (FR-4.5).
     /// `nominal` overrides the on-screen size for resolution-independent
     /// content (SVG); raster images pass None.
-    pub fn show_texture(&self, texture: gtk::gdk::Texture, nominal: Option<(f64, f64)>) {
+    pub(crate) fn show_texture(&self, texture: gtk::gdk::Texture, nominal: Option<(f64, f64)>) {
         self.show_paintable(texture.upcast(), nominal, FitPolicy::DownscaleOnly);
     }
 
     /// Show a live video paintable, scaling it to the viewport in Fit mode
     /// and following invalidations until it is replaced (FR-10.4).
-    pub fn show_live_paintable(&self, paintable: gtk::gdk::Paintable) {
+    pub(crate) fn show_live_paintable(&self, paintable: gtk::gdk::Paintable) {
         self.show_paintable(paintable, None, FitPolicy::ScaleToViewport);
     }
 
@@ -592,7 +614,7 @@ impl ImageView {
     }
 
     /// Remove the image (empty and error states).
-    pub fn clear(&self) {
+    pub(crate) fn clear(&self) {
         self.cancel_pan();
         if let Some((old, ids)) = self.imp().live.borrow_mut().take() {
             for id in ids {
@@ -607,7 +629,7 @@ impl ImageView {
 
     /// Swap the texture without touching view state (animation frames,
     /// SVG re-render).
-    pub fn update_texture(&self, texture: gtk::gdk::Texture) {
+    pub(crate) fn update_texture(&self, texture: gtk::gdk::Texture) {
         self.state().paintable = Some(texture.upcast());
         self.queue_draw();
     }
@@ -622,11 +644,11 @@ impl ImageView {
     }
 
     /// Initial fit mode from config (FR-8.2 `fit=`).
-    pub fn set_default_fit_actual(&self, actual: bool) {
+    pub(crate) fn set_default_fit_actual(&self, actual: bool) {
         self.state().default_fit_actual = actual;
     }
 
-    pub fn zoom_percent(&self) -> f64 {
+    pub(crate) fn zoom_percent(&self) -> f64 {
         let st = self.imp().state.borrow();
         let Some(p) = st.paintable.as_ref() else {
             return 100.0;
@@ -647,7 +669,7 @@ impl ImageView {
     }
 
     /// Current view rotation in quarter turns (0..4).
-    pub fn rotation(&self) -> u8 {
+    pub(crate) fn rotation(&self) -> u8 {
         self.imp().state.borrow().rotation
     }
 
@@ -662,7 +684,7 @@ impl ImageView {
         )
     }
 
-    pub fn start_markup(&self) -> bool {
+    pub(crate) fn start_markup(&self) -> bool {
         self.cancel_pan();
         let mut st = self.state();
         if !st
@@ -682,7 +704,7 @@ impl ImageView {
         true
     }
 
-    pub fn cancel_markup(&self) -> bool {
+    pub(crate) fn cancel_markup(&self) -> bool {
         let changed = self.state().annotation.take().is_some();
         if changed {
             self.queue_draw();
@@ -690,17 +712,17 @@ impl ImageView {
         changed
     }
 
-    pub fn is_marking_up(&self) -> bool {
+    pub(crate) fn is_marking_up(&self) -> bool {
         self.imp().state.borrow().annotation.is_some()
     }
 
-    pub fn contains_image_point(&self, x: f64, y: f64) -> bool {
+    pub(crate) fn contains_image_point(&self, x: f64, y: f64) -> bool {
         self.view_transform()
             .and_then(|transform| transform.source_point((x, y), false))
             .is_some()
     }
 
-    pub fn markup_has_draft(&self) -> bool {
+    pub(crate) fn markup_has_draft(&self) -> bool {
         self.imp()
             .state
             .borrow()
@@ -709,7 +731,7 @@ impl ImageView {
             .is_some_and(Session::has_draft)
     }
 
-    pub fn cancel_markup_draft(&self) -> bool {
+    pub(crate) fn cancel_markup_draft(&self) -> bool {
         let mut st = self.state();
         let Some(session) = st.annotation.as_mut() else {
             return false;
@@ -724,7 +746,7 @@ impl ImageView {
         changed
     }
 
-    pub fn set_markup_tool(&self, tool: Tool) {
+    pub(crate) fn set_markup_tool(&self, tool: Tool) {
         let status = {
             let mut st = self.state();
             let Some(session) = st.annotation.as_mut() else {
@@ -737,7 +759,7 @@ impl ImageView {
         self.emit_annotation_changed(status);
     }
 
-    pub fn undo_markup(&self) -> bool {
+    pub(crate) fn undo_markup(&self) -> bool {
         let status = {
             let mut st = self.state();
             let Some(session) = st.annotation.as_mut() else {
@@ -753,7 +775,7 @@ impl ImageView {
         true
     }
 
-    pub fn clear_markup(&self) -> bool {
+    pub(crate) fn clear_markup(&self) -> bool {
         let status = {
             let mut st = self.state();
             let Some(session) = st.annotation.as_mut() else {
@@ -769,7 +791,7 @@ impl ImageView {
         true
     }
 
-    pub fn markup_status(&self) -> Option<Status> {
+    pub(crate) fn markup_status(&self) -> Option<Status> {
         self.imp()
             .state
             .borrow()
@@ -780,7 +802,7 @@ impl ImageView {
 
     /// Render only the decoded image and annotations at source resolution.
     /// Window chrome, background, zoom and pan are deliberately absent.
-    pub fn annotated_texture(&self) -> Result<gtk::gdk::Texture, MarkupCopyError> {
+    pub(crate) fn annotated_texture(&self) -> Result<gtk::gdk::Texture, MarkupCopyError> {
         let (texture, session, rotation) = {
             let st = self.imp().state.borrow();
             let texture = st
@@ -851,7 +873,7 @@ impl ImageView {
         ))
     }
 
-    pub fn is_pannable(&self) -> bool {
+    pub(crate) fn is_pannable(&self) -> bool {
         let Some((rw, rh)) = self.displayed_size() else {
             return false;
         };
@@ -859,7 +881,7 @@ impl ImageView {
     }
 
     /// Shift the view by a clamped step in logical pixels (FR-4.3).
-    pub fn pan_by(&self, dx: f64, dy: f64) {
+    pub(crate) fn pan_by(&self, dx: f64, dy: f64) {
         let Some((rw, rh)) = self.displayed_size() else {
             return;
         };
@@ -871,7 +893,7 @@ impl ImageView {
         self.queue_draw();
     }
 
-    pub fn zoom_fit(&self) {
+    pub(crate) fn zoom_fit(&self) {
         {
             let mut st = self.state();
             st.mode = Mode::Fit;
@@ -881,7 +903,7 @@ impl ImageView {
         self.emit_view_changed();
     }
 
-    pub fn toggle_fit_actual(&self) {
+    pub(crate) fn toggle_fit_actual(&self) {
         let is_fit = matches!(self.imp().state.borrow().mode, Mode::Fit);
         if is_fit {
             self.zoom_to(1.0, None);
@@ -890,14 +912,14 @@ impl ImageView {
         }
     }
 
-    pub fn zoom_by(&self, factor: f64, anchor: Option<(f64, f64)>) {
+    pub(crate) fn zoom_by(&self, factor: f64, anchor: Option<(f64, f64)>) {
         let current = self.zoom_percent() / 100.0;
         self.zoom_to(current * factor, anchor);
     }
 
     /// Set an absolute zoom, keeping `anchor` (widget coords) fixed on
     /// the same image point; anchor defaults to the widget center.
-    pub fn zoom_to(&self, zoom: f64, anchor: Option<(f64, f64)>) {
+    pub(crate) fn zoom_to(&self, zoom: f64, anchor: Option<(f64, f64)>) {
         let (w, h) = (self.width() as f64, self.height() as f64);
         let old = self.zoom_percent() / 100.0;
         let new = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
@@ -918,7 +940,7 @@ impl ImageView {
     }
 
     /// Rotate the view by ±1 quarter turn (FR-5.3).
-    pub fn rotate_view(&self, quarter_turns: i8) {
+    pub(crate) fn rotate_view(&self, quarter_turns: i8) {
         {
             let mut st = self.state();
             st.rotation = (st.rotation as i8 + quarter_turns).rem_euclid(4) as u8;
@@ -928,19 +950,19 @@ impl ImageView {
         self.emit_view_changed();
     }
 
-    pub fn connect_view_changed(&self, f: impl Fn(f64) + 'static) {
+    pub(crate) fn connect_view_changed(&self, f: impl Fn(f64) + 'static) {
         *self.imp().on_view_changed.borrow_mut() = Some(Box::new(f));
     }
 
-    pub fn connect_source_size(&self, f: impl Fn((f64, f64)) + 'static) {
+    pub(crate) fn connect_source_size(&self, f: impl Fn((f64, f64)) + 'static) {
         *self.imp().on_source_size.borrow_mut() = Some(Box::new(f));
     }
 
-    pub fn connect_navigate(&self, f: impl Fn(i32) + 'static) {
+    pub(crate) fn connect_navigate(&self, f: impl Fn(i32) + 'static) {
         *self.imp().on_navigate.borrow_mut() = Some(Box::new(f));
     }
 
-    pub fn connect_annotation_changed(&self, f: impl Fn(Status) + 'static) {
+    pub(crate) fn connect_annotation_changed(&self, f: impl Fn(Status) + 'static) {
         *self.imp().on_annotation_changed.borrow_mut() = Some(Box::new(f));
     }
 
@@ -952,7 +974,7 @@ impl ImageView {
         }
     }
 
-    pub fn connect_interaction_changed(&self, f: impl Fn() + 'static) {
+    pub(crate) fn connect_interaction_changed(&self, f: impl Fn() + 'static) {
         *self.imp().on_interaction_changed.borrow_mut() = Some(Box::new(move |()| f()));
     }
 
@@ -962,7 +984,7 @@ impl ImageView {
         }
     }
 
-    pub fn is_panning(&self) -> bool {
+    pub(crate) fn is_panning(&self) -> bool {
         self.imp().panning.get()
     }
 

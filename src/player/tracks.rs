@@ -11,12 +11,12 @@ use crate::config;
 /// A readable regular subtitle checked on a filesystem worker. Construction
 /// performs I/O; consuming it on GTK does not. GStreamer reads the path later.
 #[derive(Debug)]
-pub struct ValidatedSubtitle {
+pub(crate) struct ValidatedSubtitle {
     path: PathBuf,
 }
 
 impl ValidatedSubtitle {
-    pub fn open(path: &Path, cancelled: &AtomicBool) -> io::Result<Self> {
+    pub(crate) fn open(path: &Path, cancelled: &AtomicBool) -> io::Result<Self> {
         let check_cancelled = || {
             if cancelled.load(AtomicOrdering::Relaxed) {
                 Err(io::Error::new(
@@ -53,26 +53,28 @@ impl ValidatedSubtitle {
         })
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 }
 
+/// One selectable audio stream discovered in the active video.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AudioTrack {
+pub(crate) struct AudioTrack {
     pub id: String,
     pub label: String,
 }
 
+/// Requested audio selection for the active video.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum AudioChoice {
+pub(crate) enum AudioChoice {
     #[default]
     Automatic,
     Track(String),
 }
 
 impl AudioChoice {
-    pub fn action_target(&self) -> String {
+    pub(crate) fn action_target(&self) -> String {
         match self {
             AudioChoice::Automatic => "auto".to_string(),
             AudioChoice::Track(id) => format!("track:{id}"),
@@ -80,21 +82,24 @@ impl AudioChoice {
     }
 }
 
+/// Window-facing snapshot of available audio streams and active choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AudioSnapshot {
+pub(crate) struct AudioSnapshot {
     pub tracks: Vec<AudioTrack>,
     pub choice: AudioChoice,
     pub active_label: Option<String>,
 }
 
+/// One selectable subtitle stream or attached sidecar for the active video.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubtitleTrack {
+pub(crate) struct SubtitleTrack {
     pub id: String,
     pub label: String,
 }
 
+/// Requested subtitle selection for the active video.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum SubtitleChoice {
+pub(crate) enum SubtitleChoice {
     #[default]
     Automatic,
     Off,
@@ -102,7 +107,7 @@ pub enum SubtitleChoice {
 }
 
 impl SubtitleChoice {
-    pub fn action_target(&self) -> String {
+    pub(crate) fn action_target(&self) -> String {
         match self {
             SubtitleChoice::Automatic => "auto".to_string(),
             SubtitleChoice::Off => "off".to_string(),
@@ -111,8 +116,9 @@ impl SubtitleChoice {
     }
 }
 
+/// Window-facing snapshot of available subtitle streams and active choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubtitleSnapshot {
+pub(crate) struct SubtitleSnapshot {
     pub tracks: Vec<SubtitleTrack>,
     pub choice: SubtitleChoice,
     pub active_label: Option<String>,
@@ -127,7 +133,10 @@ pub(crate) fn matching_sidecar(video: &Path) -> Option<PathBuf> {
 }
 
 /// Find one deterministic automatic sidecar with cancellation support.
-pub fn matching_sidecar_cancellable(video: &Path, cancelled: &AtomicBool) -> Option<PathBuf> {
+pub(crate) fn matching_sidecar_cancellable(
+    video: &Path,
+    cancelled: &AtomicBool,
+) -> Option<PathBuf> {
     if cancelled.load(AtomicOrdering::Relaxed) {
         return None;
     }
@@ -144,7 +153,7 @@ pub fn matching_sidecar_cancellable(video: &Path, cancelled: &AtomicBool) -> Opt
         if !config::is_subtitle(name_path) {
             continue;
         }
-        let Some(candidate) = name_path.file_stem().and_then(|s| s.to_str()) else {
+        let Some(candidate) = name_path.file_stem().and_then(|value| value.to_str()) else {
             continue;
         };
         let stem_matches = candidate == stem
@@ -160,8 +169,8 @@ pub fn matching_sidecar_cancellable(video: &Path, cancelled: &AtomicBool) -> Opt
         }
 
         let is_regular = match entry.file_type() {
-            Ok(ft) if ft.is_file() => true,
-            Ok(ft) if ft.is_symlink() => entry.path().is_file(),
+            Ok(file_type) if file_type.is_file() => true,
+            Ok(file_type) if file_type.is_symlink() => entry.path().is_file(),
             Ok(_) => false,
             Err(_) => entry.path().is_file(),
         };
@@ -177,7 +186,7 @@ pub fn matching_sidecar_cancellable(video: &Path, cancelled: &AtomicBool) -> Opt
     matches.sort_by_key(|path| {
         let candidate = path
             .file_stem()
-            .and_then(|s| s.to_str())
+            .and_then(|value| value.to_str())
             .unwrap_or_default();
         let exact = candidate != stem;
         let webvtt = path
