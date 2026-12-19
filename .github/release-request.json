@@ -1,6 +1,6 @@
 {
-  "base": "eb2d08ab41f1a8792a1372e8e07c47050fe869ed",
-  "version": "1.0.1",
-  "description": "Consistent monochrome Lucide controls across desktop themes",
-  "date": "2026-10-15"
+  "base": "e9e74e9c58b5edfd34eea2fe494a5a0b598ec74f",
+  "version": "1.1.0",
+  "description": "More accessible controls, safer file operations and more reliable playback",
+  "date": "2026-12-19"
 }
