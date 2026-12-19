@@ -1,0 +1,33 @@
+ARG FEDORA_VERSION=latest
+FROM fedora:${FEDORA_VERSION}
+
+# Pre-baked Fedora CI environment for open-mpv.
+# Rebuilt by .github/workflows/ci-image.yml when this file changes or weekly.
+# Override FEDORA_VERSION only if a newly released Fedora temporarily breaks CI.
+RUN dnf --setopt=install_weak_deps=False -y install \
+      ImageMagick \
+      ShellCheck \
+      appstream \
+      cargo \
+      clippy \
+      dbus-daemon \
+      desktop-file-utils \
+      gcc \
+      git \
+      glycin-devel \
+      glycin-loaders \
+      gnupg2 \
+      gstreamer1-devel \
+      gstreamer1-plugin-gtk4 \
+      gstreamer1-plugins-base \
+      gstreamer1-plugins-good \
+      gtk4-devel \
+      mesa-dri-drivers \
+      pkgconf-pkg-config \
+      python3-rpm \
+      rpm-build \
+      rust \
+      rustfmt \
+      weston \
+ && dnf clean all \
+ && rm -rf /var/cache/dnf/*

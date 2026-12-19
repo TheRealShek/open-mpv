@@ -91,13 +91,16 @@ jobs:
             glycin-loaders \
             gstreamer1-devel \
             gstreamer1-plugin-gtk4 \
+            gstreamer1-plugins-base \
             gstreamer1-plugins-good \
             gtk4-devel \
+            mesa-dri-drivers \
             pkgconf-pkg-config \
             python3-rpm \
             rpm-build \
             rust \
-            rustfmt
+            rustfmt \
+            weston
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,6 +146,11 @@ jobs:
           install -d -m 700 "$XDG_RUNTIME_DIR"
           dbus-run-session -- cargo test --locked
 
+      - name: Run ignored Wayland tests
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: dbus-run-session -- bash .github/scripts/run-wayland-tests.sh --headless
+
       - name: Build release binary
         run: cargo build --release --locked
 
@@ -150,3 +158,4 @@ jobs:
         if: steps.sccache.outcome == 'success'
         continue-on-error: true
         run: sccache --show-stats
+
