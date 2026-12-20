@@ -413,6 +413,8 @@ impl App {
                     match result {
                         Ok((decoded, mime)) => self.cache.put_foreground(path, decoded, mime),
                         Err(error) => {
+                            self.set_current_name(Some(&path));
+                            self.update_pos_label();
                             self.image_decode_failed(&path, &error, Arrival::Direct);
                             return;
                         }
@@ -1917,7 +1919,9 @@ impl App {
         let interest = self.decodes.borrow_mut().finish(&path);
         match interest {
             Some(loader::Interest::Foreground(DecodeTarget::Opening)) => {
-                if let Some(opening) = self.opening.borrow_mut().as_mut() {
+                if let Some(opening) = self.opening.borrow_mut().as_mut()
+                    && opening.path == path
+                {
                     opening.result = Some(result);
                 }
             }

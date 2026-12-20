@@ -155,8 +155,8 @@ fn file_open_holds_early_frames_until_selection_and_discards_invalidations() {
     write_test_image(&path, 3);
     let context = glib::MainContext::default();
 
-    for invalidate in [true, false] {
-        app.begin_open_decode(&path);
+    let finish_early = |path: &Path| {
+        app.begin_open_decode(path);
         context.block_on(async {
             let start = std::time::Instant::now();
             while app.opening.borrow().as_ref().unwrap().result.is_none() {
@@ -164,6 +164,9 @@ fn file_open_holds_early_frames_until_selection_and_discards_invalidations() {
                 glib::timeout_future(Duration::from_millis(5)).await;
             }
         });
+    };
+    for invalidate in [true, false] {
+        finish_early(&path);
         assert!(matches!(*app.media.borrow(), MediaState::Empty));
         assert!(!app.cache.contains(&path));
 
@@ -181,6 +184,19 @@ fn file_open_holds_early_frames_until_selection_and_discards_invalidations() {
     });
     assert_eq!(app.view.texture_size(), Some((7, 1)));
     assert!(app.cache.contains(&path));
+
+    let other = tempfile::tempdir().unwrap();
+    let broken = other.path().join("broken.png");
+    std::fs::write(&broken, []).unwrap();
+    write_test_image(&other.path().join("a.png"), 5);
+    finish_early(&broken);
+    app.apply_open_outcome(OpenOutcome::File {
+        path: broken.clone(),
+        folder: Folder::scan(other.path(), app.cfg.sort).unwrap(),
+    });
+    assert!(matches!(&*app.media.borrow(), MediaState::Error(path) if path == &broken));
+    assert_eq!(app.name_label.text(), "broken.png");
+    assert_eq!(app.pos_label.text(), position_text(1, 2));
     app.shutdown();
 }
 

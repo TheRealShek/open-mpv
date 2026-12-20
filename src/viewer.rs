@@ -634,6 +634,7 @@ impl ImageView {
         self.queue_draw();
     }
 
+    /// Use nominal size for actual-size mode or until the viewport is allocated.
     pub(crate) fn initial_image_zoom(&self, nominal: (f64, f64)) -> f64 {
         if self.state().default_fit_actual || self.width() <= 0 || self.height() <= 0 {
             return 1.0;

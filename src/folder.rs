@@ -178,7 +178,7 @@ impl Folder {
         Ok(folder)
     }
 
-    /// Scan a target path that could be a folder or a media file.
+    /// Scan the path resolved by the opener so selection and decoding use the same target.
     pub(crate) fn scan_target(path: PathBuf, sort: Sort, cancelled: &AtomicBool) -> TargetOutcome {
         if cancelled.load(AtomicOrdering::Relaxed) {
             return TargetOutcome::Cancelled;

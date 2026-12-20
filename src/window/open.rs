@@ -18,7 +18,11 @@ impl App {
         sort: config::Sort,
     ) -> std::thread::Result<(OpenOutcome, bool)> {
         let cancelled = job.cancelled.clone();
-        let (candidate, scan) = gio::spawn_blocking(move || {
+        let Some((candidate, scan)) = gio::spawn_blocking(move || {
+            if job.cancelled.load(Ordering::Relaxed) {
+                return None;
+            }
+
             let path = job.request.canonicalize().unwrap_or(job.request);
             let before = config::is_image(&path)
                 .then(|| path.symlink_metadata().ok())
@@ -37,9 +41,12 @@ impl App {
                 };
                 (outcome, unchanged)
             });
-            (candidate, scan)
+            Some((candidate, scan))
         })
-        .await?;
+        .await?
+        else {
+            return Ok((OpenOutcome::Cancelled, false));
+        };
 
         if let Some(path) = candidate
             && !cancelled.load(Ordering::Relaxed)
