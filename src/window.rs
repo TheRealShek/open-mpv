@@ -3,7 +3,7 @@
 //! Private child modules own widget assembly, folder-monitor adaptation,
 //! and the image-animation playback gate.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -207,7 +207,7 @@ pub(crate) struct App {
     animation_btn: gtk::Button,
     cache: loader::Cache,
     decodes: RefCell<loader::Scheduler<(u64, Arrival)>>,
-    editable_mimes: RefCell<BTreeSet<String>>,
+    editable_mimes: RefCell<Option<BTreeSet<String>>>,
     /// Created on the first video (lazy GStreamer init, NFR-1.1) and
     /// reused; `None` also while videos have never been opened.
     player: RefCell<Option<Rc<Player>>>,
@@ -286,8 +286,8 @@ pub(crate) struct App {
     toast_label: gtk::Label,
     toast_undo: gtk::Button,
     toast_undo_id: Cell<Option<UndoId>>,
-    help_label: gtk::Label,
-    help_scroll: gtk::ScrolledWindow,
+    overlay: gtk::Overlay,
+    help: OnceCell<gtk::ScrolledWindow>,
     help_previous_focus: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
     forwarded_key_targets: RefCell<BTreeMap<u32, glib::WeakRef<gtk::Widget>>>,
     chrome: Vec<gtk::Widget>,
@@ -539,10 +539,13 @@ impl App {
             path: path.clone(),
             snapshot,
         };
-        self.update_control_mode();
         self.cache.pin(&path);
+        let cached = self.cache.get(&path);
+        if cached.is_none() {
+            self.update_control_mode();
+            self.show_status("Loading…");
+        }
         self.set_current_name(Some(&path));
-        self.show_status("Loading…");
         self.update_pos_label();
         // Stop any active video playback immediately so sound and frames
         // do not continue while loading or discovering sidecars.
@@ -554,7 +557,7 @@ impl App {
         }
         self.sidecar_scans.borrow_mut().cancel_all();
 
-        let foreground = if let Some((decoded, mime)) = self.cache.get(&path) {
+        let foreground = if let Some((decoded, mime)) = cached {
             crate::applog!("show: {} (cache hit)", path.display());
             self.apply_decoded(path, decoded, mime, generation);
             None
@@ -1584,6 +1587,20 @@ impl App {
         mime: String,
         generation: u64,
     ) {
+        if matches!(&*decoded, Decoded::Static { .. }) && self.editable_mimes.borrow().is_none() {
+            // An empty set keeps save disabled while the one discovery request runs.
+            self.editable_mimes.replace(Some(BTreeSet::new()));
+            glib::spawn_future_local(clone!(
+                #[weak(rename_to = app)]
+                self,
+                async move {
+                    let mimes = fileops::editable_mime_types().await;
+                    app.editable_mimes.replace(Some(mimes));
+                    app.update_save_enabled();
+                }
+            ));
+        }
+
         self.hide_status();
         *self.media.borrow_mut() = MediaState::Image {
             path,
@@ -2303,7 +2320,12 @@ impl App {
             MediaState::Image { decoded, mime, .. }
                 if matches!(&**decoded, Decoded::Static { .. }) =>
             {
-                if self.editable_mimes.borrow().contains(mime) {
+                if self
+                    .editable_mimes
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|types| types.contains(mime))
+                {
                     None
                 } else {
                     Some(SaveBlockReason::UnsupportedMime)
@@ -2398,24 +2420,28 @@ impl App {
         widget.set_visible(visible);
     }
 
+    fn help_visible(&self) -> bool {
+        self.help.get().is_some_and(WidgetExt::get_visible)
+    }
+
     /// Keep one weak return target while help temporarily owns keyboard focus.
     fn set_help_visible(&self, visible: bool) {
-        if visible == self.help_scroll.get_visible() {
+        if visible == self.help_visible() {
             return;
         }
         if visible {
             *self.help_previous_focus.borrow_mut() =
                 RootExt::focus(&self.win).map(|w| w.downgrade());
-            self.help_scroll.set_visible(true);
-            self.help_scroll.vadjustment().set_value(0.0);
-            self.help_scroll.grab_focus();
+            self.help_scroll().set_visible(true);
+            self.help_scroll().vadjustment().set_value(0.0);
+            self.help_scroll().grab_focus();
         } else {
             let previous = self
                 .help_previous_focus
                 .borrow_mut()
                 .take()
                 .and_then(|w| w.upgrade());
-            self.help_scroll.set_visible(false);
+            self.help_scroll().set_visible(false);
             if !previous.is_some_and(|w| w.is_visible() && w.is_sensitive() && w.grab_focus()) {
                 self.view.grab_focus();
             }
@@ -2433,7 +2459,7 @@ impl App {
         }
         let scroll = match key {
             gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
-                self.help_scroll.grab_focus();
+                self.help_scroll().grab_focus();
                 return glib::Propagation::Stop;
             }
             gdk::Key::Up | gdk::Key::Left => gtk::ScrollType::StepBackward,
@@ -2448,7 +2474,7 @@ impl App {
             gdk::Key::space => gtk::ScrollType::PageForward,
             _ => return glib::Propagation::Proceed,
         };
-        self.help_scroll.emit_scroll_child(scroll, false);
+        self.help_scroll().emit_scroll_child(scroll, false);
         // Consume the key even at a boundary, so the Viewer shortcut cannot
         // navigate to another file when help reaches its first or last row.
         glib::Propagation::Stop
@@ -2665,7 +2691,7 @@ impl App {
             markup_can_undo: markup.is_some_and(|status| status.can_undo),
             can_save: self.can_save(),
             can_undo_trash: !self.media.borrow().detached() && self.operations.borrow().has_undo(),
-            help_visible: self.help_scroll.get_visible(),
+            help_visible: self.help_visible(),
             fullscreen: self.win.is_fullscreen(),
         }
     }
@@ -2852,7 +2878,7 @@ impl App {
                     self.win.fullscreen();
                 }
             }
-            Command::ToggleHelp => self.set_help_visible(!self.help_scroll.get_visible()),
+            Command::ToggleHelp => self.set_help_visible(!self.help_visible()),
             Command::CancelMarkupDraft => {
                 self.view.cancel_markup_draft();
                 self.update_undo_enabled();
@@ -3001,6 +3027,9 @@ fn rebuild_audio_menu(menu: &gio::Menu, snapshot: &AudioSnapshot) {
 }
 
 fn rebuild_audio_context(context: &gio::Menu, audio: &gio::Menu, video: bool, track_count: usize) {
+    if (context.n_items() > 0) == (video && track_count > 1) {
+        return;
+    }
     context.remove_all();
     if video && track_count > 1 {
         context.append_submenu(Some("Audio Track"), audio);
@@ -3035,6 +3064,9 @@ fn rebuild_subtitle_menu(menu: &gio::Menu, snapshot: &SubtitleSnapshot) {
 }
 
 fn rebuild_subtitle_context(context: &gio::Menu, subtitles: &gio::Menu, video: bool) {
+    if (context.n_items() > 0) == video {
+        return;
+    }
     context.remove_all();
     if video {
         context.append_submenu(Some("Subtitles"), subtitles);
@@ -3042,6 +3074,9 @@ fn rebuild_subtitle_context(context: &gio::Menu, subtitles: &gio::Menu, video: b
 }
 
 fn rebuild_markup_context(context: &gio::Menu, available: bool) {
+    if (context.n_items() > 0) == available {
+        return;
+    }
     context.remove_all();
     if available {
         context.append(Some("Quick Markup"), Some(&Action::Markup.detailed_name()));

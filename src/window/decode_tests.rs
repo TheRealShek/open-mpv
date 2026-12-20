@@ -606,6 +606,8 @@ fn cached_navigation_presentation_latency() {
     );
     app.install_folder(Folder::scan(&directory, app.cfg.sort).unwrap());
     assert_eq!(app.navigation.borrow().len(), 3);
+    assert!(app.editable_mimes.borrow().is_none());
+    app.present_default();
     let paths: Vec<_> = (0..3)
         .map(|i| app.navigation.borrow().get(i).unwrap().to_path_buf())
         .collect();
@@ -620,6 +622,15 @@ fn cached_navigation_presentation_latency() {
             glib::timeout_future(Duration::from_millis(5)).await;
         }
         glib::timeout_future(Duration::from_millis(250)).await;
+        assert!(app.editable_mimes.borrow().is_some());
+        let changes = Rc::new(Cell::new(0));
+        for widget in [
+            app.status_area.upcast_ref::<gtk::Widget>(),
+            app.control_bar.upcast_ref(),
+        ] {
+            let changes = changes.clone();
+            widget.connect_visible_notify(move |_| changes.set(changes.get() + 1));
+        }
         let clock = app.win.frame_clock().unwrap();
         let mut latencies = Vec::new();
         for i in 0..20 {
@@ -636,6 +647,11 @@ fn cached_navigation_presentation_latency() {
             } else {
                 Action::Previous
             });
+            assert_eq!(
+                changes.get(),
+                0,
+                "cache hits keep status and controls stable"
+            );
             let expected = if i % 2 == 0 { &paths[2] } else { &paths[1] };
             assert_eq!(
                 app.navigation.borrow().current_path(),
@@ -1502,14 +1518,23 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
     *app.media.borrow_mut() = MediaState::Video(PathBuf::from("test.webm"));
     app.update_control_mode();
     assert!(app.seek_bar.grab_focus());
+    assert!(app.help.get().is_none());
     app.dispatch_action(Action::Help);
-    assert!(app.focus_is_inside(&app.help_scroll));
+    let help_scroll = app.help_scroll();
+    let help_label = help_scroll
+        .child()
+        .unwrap()
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(app.focus_is_inside(help_scroll));
     app.dispatch_action(Action::Escape);
     assert!(
         app.focus_is_inside(&app.view),
         "an unmapped previous control is unavailable"
     );
-    assert!(!app.help_scroll.get_visible());
+    assert!(!help_scroll.get_visible());
     assert!(app.seek_bar.grab_focus());
     *app.media.borrow_mut() = MediaState::Loading {
         path: PathBuf::from("test.png"),
@@ -1528,16 +1553,16 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
     assert_eq!(help_accels.len(), 1);
     let (key, mods) = gtk::accelerator_parse(&help_accels[0]).unwrap();
     let configured_label = gtk::accelerator_get_label(key, mods);
-    assert!(app.help_label.text().contains(configured_label.as_str()));
+    assert!(help_label.text().contains(configured_label.as_str()));
     let seek_accels = gtk_app.accels_for_action(&Action::SeekForward.detailed_name());
     assert_eq!(seek_accels.len(), 3, "custom keys extend existing bindings");
 
     app.dispatch_action(Action::Help);
     let overlay = app.win.child().unwrap();
     overlay.allocate(320, 240, -1, None);
-    assert!(app.help_scroll.width() <= 296);
-    assert!(app.help_scroll.height() <= 216);
-    let adjustment = app.help_scroll.vadjustment();
+    assert!(help_scroll.width() <= 296);
+    assert!(help_scroll.height() <= 216);
+    let adjustment = help_scroll.vadjustment();
     assert!(
         adjustment.upper() > adjustment.page_size(),
         "short windows must scroll"
@@ -1563,10 +1588,10 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
     );
     let attributes = gtk::pango::AttrList::new();
     attributes.insert(gtk::pango::AttrFloat::new_scale(2.0));
-    app.help_label.set_attributes(Some(&attributes));
+    help_label.set_attributes(Some(&attributes));
     overlay.allocate(280, 180, -1, None);
-    assert!(app.help_scroll.width() <= 256);
-    assert!(app.help_scroll.height() <= 156);
+    assert!(help_scroll.width() <= 256);
+    assert!(help_scroll.height() <= 156);
     assert!(adjustment.upper() > adjustment.page_size());
     app.set_help_visible(false);
     assert!(app.focus_is_inside(&app.view));
