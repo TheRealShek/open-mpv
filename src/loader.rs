@@ -77,6 +77,7 @@ impl Decoded {
 pub(crate) async fn decode(
     path: &Path,
     cancellable: &gio::Cancellable,
+    svg_size: impl FnOnce((f64, f64)) -> (u32, u32),
 ) -> Result<(Rc<Decoded>, String), DecodeError> {
     #[cfg(test)]
     if let Some(gate) = slow_test_gate(path) {
@@ -92,10 +93,31 @@ pub(crate) async fn decode(
         .await
         .map_err(|source| DecodeError::Load(Box::new(source)))?;
     let mime = image.mime_type().to_string();
-    let frame = image
-        .next_frame()
-        .await
-        .map_err(|source| DecodeError::FirstFrame(Box::new(source)))?;
+    let is_svg = matches!(mime.as_str(), "image/svg+xml" | "image/svg+xml-compressed");
+    let nominal = is_svg
+        .then(|| {
+            let details = image.details();
+            (details.width(), details.height())
+        })
+        .filter(|&(width, height)| width > 0 && height > 0);
+    let target = nominal.map(|(width, height)| svg_size((f64::from(width), f64::from(height))));
+
+    let frame = if let Some((width, height)) = target.filter(|_| target != nominal) {
+        match image
+            .specific_frame(glycin::FrameRequest::new().scale(width, height))
+            .await
+        {
+            Ok(frame) => Ok(frame),
+            Err(error) if !gio::prelude::CancellableExt::is_cancelled(cancellable) => {
+                eprintln!("kina: SVG scaling failed, trying nominal size: {error}");
+                image.next_frame().await
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        image.next_frame().await
+    }
+    .map_err(|source| DecodeError::FirstFrame(Box::new(source)))?;
     crate::applog!(
         "decode: {} {}x{} {} in {:.1} ms",
         path.display(),
@@ -105,11 +127,11 @@ pub(crate) async fn decode(
         started.elapsed().as_secs_f64() * 1000.0
     );
     let bytes = frame.buf_slice().len();
-    let is_svg = matches!(mime.as_str(), "image/svg+xml" | "image/svg+xml-compressed");
     let decoded = if is_svg {
+        let (width, height) = nominal.unwrap_or((frame.width(), frame.height()));
         Decoded::Svg {
             bytes,
-            nominal: (f64::from(frame.width()), f64::from(frame.height())),
+            nominal: (f64::from(width), f64::from(height)),
             first: frame.texture(),
             image,
         }

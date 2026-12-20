@@ -1722,11 +1722,17 @@ impl App {
                     };
                     // Allocation can change fit zoom without another view signal.
                     let zoom = app.view.zoom_percent() / 100.0;
+                    let (width, height) = svg_render_size(*nominal, zoom);
+                    if app.view.texture_size().is_some_and(|(w, h)| {
+                        (w.unsigned_abs(), h.unsigned_abs()) == (width, height)
+                    }) {
+                        return;
+                    }
                     let request = SvgRequest {
                         decoded: decoded.clone(),
                         generation,
-                        width: svg_render_dimension(nominal.0 * zoom),
-                        height: svg_render_dimension(nominal.1 * zoom),
+                        width,
+                        height,
                     };
                     let job = app.svg_renders.borrow_mut().request(request);
                     if let Some(job) = job {
@@ -1825,7 +1831,13 @@ impl App {
             };
             let weak = Rc::downgrade(self);
             glib::spawn_future_local(async move {
-                let result = loader::decode(&job.path, &job.cancellable).await;
+                let result = loader::decode(&job.path, &job.cancellable, |nominal| {
+                    let zoom = weak
+                        .upgrade()
+                        .map_or(1.0, |app| app.view.initial_image_zoom(nominal));
+                    svg_render_size(nominal, zoom)
+                })
+                .await;
                 let Some(app) = weak.upgrade() else { return };
                 app.on_decode_completed(job.path, result);
             });
@@ -2902,6 +2914,13 @@ fn cache_budget_bytes(mebibytes: u32) -> usize {
     usize::try_from(mebibytes)
         .unwrap_or(usize::MAX)
         .saturating_mul(1024 * 1024)
+}
+
+fn svg_render_size(nominal: (f64, f64), zoom: f64) -> (u32, u32) {
+    (
+        svg_render_dimension(nominal.0 * zoom),
+        svg_render_dimension(nominal.1 * zoom),
+    )
 }
 
 fn svg_render_dimension(value: f64) -> u32 {

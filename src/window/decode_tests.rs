@@ -1182,7 +1182,19 @@ fn svg_zoom_requests_are_bounded_and_superseded_results_never_display() {
     write_test_image(&dir.path().join("b.png"), 7);
     let context = glib::MainContext::default();
     let cancel = gio::Cancellable::new();
-    let (decoded, mime) = context.block_on(loader::decode(&path, &cancel)).unwrap();
+    app.view.allocate(16, 8, -1, None);
+    let (decoded, mime) = context
+        .block_on(loader::decode(&path, &cancel, |nominal| {
+            svg_render_size(nominal, app.view.initial_image_zoom(nominal))
+        }))
+        .unwrap();
+    assert!(matches!(
+        &*decoded,
+        Decoded::Svg {
+            nominal: (32.0, 16.0),
+            ..
+        }
+    ));
     app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
     let destination = app.navigation.borrow_mut().select(0).unwrap();
     app.apply_decoded(path.clone(), decoded.clone(), mime, destination.generation);
@@ -1198,7 +1210,9 @@ fn svg_zoom_requests_are_bounded_and_superseded_results_never_display() {
             gate: gate.clone(),
         })
     });
-    app.view.allocate(16, 8, -1, None);
+    settle();
+    assert_eq!(app.view.texture_size(), Some((16, 8)));
+    assert!(SVG_TEST.with(|state| state.borrow().as_ref().unwrap().requests.is_empty()));
     app.view.zoom_fit();
     app.view.allocate(8, 4, -1, None);
     settle();
