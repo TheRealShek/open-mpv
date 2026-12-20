@@ -46,12 +46,15 @@ tar -C "${SRC_DIR}" --exclude=.git --exclude=dist --exclude=target -cf - . \
     | tar -C "${SOURCE_ROOT}" -xf -
 (
     cd "${SOURCE_ROOT}"
-    cargo vendor --quiet --locked --versioned-dirs vendor > .cargo/config.toml
+    # Cargo's quiet mode also suppresses the source replacement configuration.
+    cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml
 )
 tar -C "${BUILD_DIR}" -czf \
     "${RPM_ROOT}/SOURCES/kina-${VERSION}.tar.gz" \
     "kina-${VERSION}"
 
+# A populated registry cache would hide a broken vendor archive.
+export CARGO_HOME="${BUILD_DIR}/cargo-home"
 if [ "${KINA_RPMBUILD_NODEPS:-0}" = 1 ]; then
     # Useful in an unprivileged development environment where a declared
     # BuildRequires tool is supplied through PATH instead of the RPM database.

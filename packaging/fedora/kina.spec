@@ -41,7 +41,7 @@ Fedora Workstation with GNOME and Wayland.
 %autosetup
 
 %build
-RUSTFLAGS="${RUSTFLAGS} -Cstrip=symbols" cargo build --release --frozen --offline
+RUSTFLAGS="${RUSTFLAGS} -Cdebuginfo=0 -Cstrip=symbols" cargo build --release --frozen --offline
 
 %install
 ./install.sh --no-build --prefix %{_prefix} --destdir %{buildroot}
@@ -68,8 +68,10 @@ sh -n install.sh uninstall.sh
 desktop-file-validate data/io.github.TheRealShek.Kina.desktop
 appstreamcli validate --no-net data/io.github.TheRealShek.Kina.metainfo.xml
 install -d -m 700 %{_builddir}/kina-runtime
+# Match %%build so Cargo can reuse the vendored release dependencies.
+RUSTFLAGS="${RUSTFLAGS} -Cdebuginfo=0 -Cstrip=symbols" \
 XDG_RUNTIME_DIR=%{_builddir}/kina-runtime \
-    dbus-run-session -- cargo test --frozen --offline
+    dbus-run-session -- cargo test --release --frozen --offline
 
 %files
 %license %{_licensedir}/kina

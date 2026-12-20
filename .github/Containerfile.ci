@@ -1,9 +1,5 @@
-ARG FEDORA_VERSION=latest
-FROM fedora:${FEDORA_VERSION}
+FROM fedora:44
 
-# Pre-baked Fedora CI environment for Kina.
-# Rebuilt by .github/workflows/ci-image.yml when this file changes or weekly.
-# Override FEDORA_VERSION only if a newly released Fedora temporarily breaks CI.
 RUN dnf --setopt=install_weak_deps=False -y install \
       ImageMagick \
       ShellCheck \
@@ -29,5 +25,7 @@ RUN dnf --setopt=install_weak_deps=False -y install \
       rust \
       rustfmt \
       weston \
+      zstd \
+ && test "$(rpm -E %fedora)" = 44 \
  && dnf clean all \
  && rm -rf /var/cache/dnf/*
