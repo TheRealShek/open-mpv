@@ -136,10 +136,14 @@ Prepare release workflow -> PR updates version metadata -> merge to main
 ```
 
 Source checks and the clean Fedora 44 RPM build run in parallel on the
-verified commit. Both must pass before the draft job rechecks the tag and
-the tested RPM checksum. Workflow artifacts expire after one day. If a
-handoff expires, rerun packaging for the signed tag. Draft assets are
-independent of that retention period.
+verified commit. Source checks run the default test profile with debug
+assertions. The RPM builds offline with a fresh Cargo home and tests the
+release profile so it can reuse the vendored dependencies it just compiled.
+
+Both jobs must pass before the draft job rechecks the tag and the tested RPM
+checksum. Workflow artifacts expire after one day. If a handoff expires,
+rerun packaging for the signed tag. Draft assets are independent of that
+retention period.
 
 ### Cut a new release
 

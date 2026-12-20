@@ -128,6 +128,9 @@ jobs:
         run: mv .release-tools "$RUNNER_TEMP/release-tools"
 
       - name: Run required checks
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           dnf --setopt=install_weak_deps=False -y install weston mesa-dri-drivers gstreamer1-plugins-base
           install -d -m 700 "$XDG_RUNTIME_DIR"
