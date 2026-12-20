@@ -30,7 +30,10 @@ jobs:
   validate:
     name: Validate release request
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # Existing drafts are visible only to writers.
     outputs:
+      restored: ${{ steps.restored.outputs.artifact-id }}
       commit_sha: ${{ steps.tag.outputs.commit_sha }}
       tag_sha: ${{ steps.tag.outputs.tag_sha }}
     env:
@@ -38,7 +41,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: tag
@@ -46,22 +50,39 @@ jobs:
           EXPECTED_COMMIT: ${{ inputs.commit }}
         run: python3 packaging/release.py validate --tag "$RELEASE_TAG" --commit "$EXPECTED_COMMIT"
 
-  release:
+      - name: Restore completed draft assets
+        env:
+          COMMIT: ${{ steps.tag.outputs.commit_sha }}
+          TAG_SHA: ${{ steps.tag.outputs.tag_sha }}
+        run: |
+          test ! -e dist
+          python3 packaging/release.py restore --tag "$RELEASE_TAG" --commit "$COMMIT" --tag-sha "$TAG_SHA"
+
+      - name: Pass verified draft bytes to packaging
+        if: hashFiles('dist/kina-fedora44-x86_64.rpm') != ''
+        id: restored
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: restored-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
     needs: validate
-    name: Verify, package and prepare
+    name: Check verified source
     runs-on: ubuntu-24.04
     container: fedora:44
     timeout-minutes: 45
-    permissions:
-      contents: write
-    env:
+    env: &release-env
       CARGO_TERM_COLOR: always
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       XDG_RUNTIME_DIR: /tmp/kina-runtime
 
     steps:
-      - name: Install Fedora dependencies
+      - &install
+        name: Install Fedora dependencies
         run: |
           dnf --setopt=install_weak_deps=False -y install \
             ImageMagick \
@@ -88,40 +109,66 @@ jobs:
             rust \
             rustfmt
 
-      - name: Check out verified source
+      - &source
+        name: Check out verified source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.commit_sha }}
           persist-credentials: false
 
-      - name: Check out release tooling
+      - &tools
+        name: Check out release tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: .release-tools
           persist-credentials: false
 
-      - name: Move release tooling outside the source archive
+      - &move-tools
+        name: Move release tooling outside the source archive
         run: mv .release-tools "$RUNNER_TEMP/release-tools"
-
-      - name: Restore completed draft assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ needs.validate.outputs.commit_sha }}
-          TAG_SHA: ${{ needs.validate.outputs.tag_sha }}
-        run: python3 "$RUNNER_TEMP/release-tools/packaging/release.py" restore --tag "$RELEASE_TAG" --commit "$COMMIT" --tag-sha "$TAG_SHA"
 
       - name: Run required checks
         run: |
+          dnf --setopt=install_weak_deps=False -y install weston mesa-dri-drivers gstreamer1-plugins-base
           install -d -m 700 "$XDG_RUNTIME_DIR"
           python3 -m unittest discover -s "$RUNNER_TEMP/release-tools/packaging/tests" -v
           shellcheck -x install.sh uninstall.sh packaging/build-rpm.sh packaging/source-ownership.sh
+          shellcheck packaging/arch/PKGBUILD
+          bash -n packaging/arch/PKGBUILD
+          rpmspec -P packaging/fedora/kina.spec >/dev/null
           sh -n install.sh uninstall.sh packaging/build-rpm.sh
           desktop-file-validate data/io.github.TheRealShek.Kina.desktop
           appstreamcli validate --no-net data/io.github.TheRealShek.Kina.metainfo.xml
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           dbus-run-session -- cargo test --locked
+          LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- bash .github/scripts/run-wayland-tests.sh --headless
           cargo build --release --locked
+
+  package:
+    needs: validate
+    name: Build and test RPM
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    timeout-minutes: 45
+    env: *release-env
+    outputs:
+      artifact: ${{ steps.tested.outputs.artifact-id }}
+    steps:
+      - *install
+      - *source
+      - *tools
+      - *move-tools
+      - name: Require a clean package output directory
+        run: test ! -e dist
+
+      - name: Recover verified draft assets
+        if: needs.validate.outputs.restored != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.restored }}
+          merge-multiple: true
+          path: dist
 
       - name: Build and inspect RPM
         run: |
@@ -178,9 +225,42 @@ jobs:
             dnf -y remove kina
           fi
 
+      - name: Pass the tested RPM and checksum to the draft job
+        id: tested
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-${{ github.run_attempt }}
+          path: |
+            dist/kina-fedora44-x86_64.rpm
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
+  draft:
+    needs: [validate, verify, package]
+    name: Prepare verified draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env: *release-env
+    steps:
+      - *checkout-tools
+      - name: Require the tested artifact
+        env:
+          ARTIFACT: ${{ needs.package.outputs.artifact }}
+        run: test -n "$ARTIFACT" && test ! -e dist
+
+      - name: Retrieve the tested RPM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+
       - name: Resume draft GitHub release
         env:
           COMMIT: ${{ needs.validate.outputs.commit_sha }}
           TAG_SHA: ${{ needs.validate.outputs.tag_sha }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 "$RUNNER_TEMP/release-tools/packaging/release.py" upload --tag "$RELEASE_TAG" --commit "$COMMIT" --tag-sha "$TAG_SHA"
+        run: python3 packaging/release.py upload --tag "$RELEASE_TAG" --commit "$COMMIT" --tag-sha "$TAG_SHA"
