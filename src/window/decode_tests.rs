@@ -19,8 +19,14 @@ fn rapid_navigation_bounds_slow_decodes() {
     let gate = gio::Cancellable::new();
     loader::SLOW_TEST.with(|paths| *paths.borrow_mut() = Some((Vec::new(), gate.clone())));
     app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
-    for i in 0..10 {
-        app.show_index(i, Arrival::Direct);
+    for i in 1..11 {
+        app.show_index(
+            i,
+            Arrival::Step {
+                direction: Direction::Next,
+                budget: SKIP_BUDGET,
+            },
+        );
         let context = glib::MainContext::default();
         for _ in 0..100 {
             if !context.pending() {
@@ -34,7 +40,10 @@ fn rapid_navigation_bounds_slow_decodes() {
     loader::SLOW_TEST.with(|paths| paths.borrow_mut().take());
     gate.cancel();
     glib::MainContext::default().block_on(glib::timeout_future(Duration::from_millis(100)));
-    assert_eq!(paths.len(), 2, "slow decodes: {paths:?}");
+    assert_eq!(
+        paths,
+        [dir.path().join("01.png"), dir.path().join("02.png")]
+    );
 }
 
 /// Run separately from other GTK tests. Fixture generation and /proc sampling

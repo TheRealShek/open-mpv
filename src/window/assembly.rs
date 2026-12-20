@@ -1570,6 +1570,12 @@ mod tests {
         let (more, context) = viewer_menu_models(&markup, &audio_context, &subtitle_context);
         let audio = gio::Menu::new();
         let subtitles = gio::Menu::new();
+        let changes = Rc::new(Cell::new(0));
+        for section in [&markup, &audio_context, &subtitle_context] {
+            let changes = changes.clone();
+            section.connect_items_changed(move |_, _, _, _| changes.set(changes.get() + 1));
+        }
+
         for (video, tracks, marking) in [
             (false, 0, true),
             (true, 1, false),
@@ -1580,6 +1586,12 @@ mod tests {
             rebuild_markup_context(&markup, marking);
             rebuild_audio_context(&audio_context, &audio, video, tracks);
             rebuild_subtitle_context(&subtitle_context, &subtitles, video);
+            let before = changes.get();
+            rebuild_markup_context(&markup, marking);
+            rebuild_audio_context(&audio_context, &audio, video, tracks);
+            rebuild_subtitle_context(&subtitle_context, &subtitles, video);
+            assert_eq!(changes.get(), before, "unchanged menu sections stay intact");
+
             for menu in [&more, &context] {
                 let rows = menu_rows(menu.upcast_ref());
                 assert_eq!(
