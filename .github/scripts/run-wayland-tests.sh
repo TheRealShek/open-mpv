@@ -16,8 +16,14 @@ done
 
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kina-wayland-tests.XXXXXX")
 WESTON_PID=""
+TIMER_PIDS=()
 
 cleanup() {
+  local pid
+  for pid in "${TIMER_PIDS[@]}"; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   if [ -n "$WESTON_PID" ]; then
     kill "$WESTON_PID" 2>/dev/null || true
     wait "$WESTON_PID" 2>/dev/null || true
@@ -79,13 +85,17 @@ if [ ! -s "$VIDEO_PATH" ]; then
 fi
 export KINA_TRANSITION_VIDEO="$VIDEO_PATH"
 
+# Both spend most of their time waiting on timers without mapping a window.
+TIMER_TESTS=(
+  player::tests::real_pipeline_seeks_rates_missing_completion_and_cleanup
+  window::decode_tests::svg_zoom_requests_are_bounded_and_superseded_results_never_display
+)
 TESTS=(
   viewer::tests::pan_feedback_tracks_geometry_and_media_lifecycle
   window::assembly::tests::bundled_icons_render_monochrome_across_themes_and_scales
   window::tests::middle_button_moves_window_and_click_toggles_only_on_release
   window::tests::subtitle_failure_clears_video_controls_and_idle_inhibition
   player::tests::gtk_sink_survives_subtitle_rebuild_and_recovery
-  player::tests::real_pipeline_seeks_rates_missing_completion_and_cleanup
   window::decode_tests::accessible_controls_follow_focus_modes_and_configured_help
   window::decode_tests::background_presentation_never_shows_an_unpresented_window
   window::decode_tests::content_events_reject_late_successes_and_coalesce_refresh
@@ -103,7 +113,6 @@ TESTS=(
   window::decode_tests::removal_during_background_refresh_retains_the_displayed_static_pixels
   window::decode_tests::renamed_image_waits_for_metadata_before_reloading
   window::decode_tests::repeated_image_video_transitions_keep_gtk_responsive
-  window::decode_tests::svg_zoom_requests_are_bounded_and_superseded_results_never_display
 )
 
 if [ "$INCLUDE_STRESS" -eq 1 ]; then
@@ -120,7 +129,7 @@ if [ "$INCLUDE_STRESS" -eq 1 ]; then
   )
 fi
 
-# Build the test binary once so we do not invoke cargo 29 times.
+# Build once and keep each GTK test in its own process.
 TEST_BIN=$(cargo test --locked --no-run --message-format=json \
   | python3 -c '
 import json, sys
@@ -138,17 +147,28 @@ if [ -z "$TEST_BIN" ] || [ ! -x "$TEST_BIN" ]; then
   exit 1
 fi
 
-PASSED=0
 FAILED=()
-for test_name in "${TESTS[@]}"; do
+for test_name in "${TIMER_TESTS[@]}" "${TESTS[@]}"; do
   echo "==> Running $test_name"
-  if timeout 60 "$TEST_BIN" --ignored --exact "$test_name" --test-threads=1; then
-    PASSED=$((PASSED + 1))
-  else
+  command=(timeout 60 "$TEST_BIN" --ignored --exact "$test_name" --test-threads=1)
+  if (( HEADLESS && ! INCLUDE_STRESS && ${#TIMER_PIDS[@]} < ${#TIMER_TESTS[@]} )); then
+    "${command[@]}" > "$WORK_DIR/$test_name.log" 2>&1 &
+    TIMER_PIDS+=("$!")
+  elif ! "${command[@]}"; then
     FAILED+=("$test_name")
   fi
 done
 
+for index in "${!TIMER_PIDS[@]}"; do
+  test_name=${TIMER_TESTS[index]}
+  if ! wait "${TIMER_PIDS[index]}"; then
+    FAILED+=("$test_name")
+  fi
+  unset 'TIMER_PIDS[index]'
+  cat "$WORK_DIR/$test_name.log"
+done
+
+PASSED=$(( ${#TIMER_TESTS[@]} + ${#TESTS[@]} - ${#FAILED[@]} ))
 echo ""
 echo "Wayland ignored test summary: $PASSED passed, ${#FAILED[@]} failed"
 if [ "${#FAILED[@]}" -gt 0 ]; then
