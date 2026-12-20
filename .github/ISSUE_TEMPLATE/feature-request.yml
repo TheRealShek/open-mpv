@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for sharing your idea.
 
-        For large changes, read the [product direction](https://github.com/TheRealShek/kina/blob/main/CONTEXT.md) so you know what Kina is trying to become.
+        For large changes, read the [scope and boundaries](https://github.com/TheRealShek/kina/blob/main/CONTRIBUTING.md#scope-and-boundaries) so you know what Kina is trying to stay focused on.
 
   - type: textarea
     id: problem

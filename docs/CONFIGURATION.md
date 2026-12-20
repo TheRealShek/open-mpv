@@ -1,15 +1,10 @@
 # Configuration
 
 Kina works without a configuration file. Create one only when you want a
-different default every time the app starts. You do not need to copy every
-setting: add only the lines for the behavior you want to change.
+different default every time it starts. Add only the lines you want to change.
 
-Use the in-app controls when a change is temporary, such as zooming one image,
-changing one video's volume or selecting a subtitle track. Use this file when
-you want Kina to make the same choice again on its next launch.
-
-Settings are loaded when the Kina process starts. After editing the file,
-quit every Kina window and open the app again.
+Settings load once when the process starts. After editing the file, quit Kina
+and open it again.
 
 ## Create the file
 
@@ -56,10 +51,10 @@ subtitles = off
 bind = q none
 ```
 
-Unknown settings, invalid values, keys that GTK cannot read and unknown action
-names produce a warning but do not prevent Kina from starting. See the
-[README troubleshooting section](../README.md#troubleshooting) to find those
-messages.
+Unknown settings, invalid values, keys that GTK can't read, and unknown action
+names print a warning but don't prevent Kina from starting. See the
+[README troubleshooting section](../README.md#troubleshooting) for how to read
+those logs.
 
 ## Choose what to change
 
