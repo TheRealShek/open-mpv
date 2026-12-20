@@ -94,8 +94,29 @@ impl Default for Config {
 impl Config {
     /// Load from the default path, falling back to defaults if absent.
     pub(crate) fn load() -> Config {
-        let path = gtk4::glib::user_config_dir().join("open-mpv/open-mpv.conf");
+        Self::load_from(&gtk4::glib::user_config_dir())
+    }
+
+    /// Only a missing Kina configuration permits using the old file.
+    fn load_from(root: &Path) -> Config {
+        let path = root.join("kina/kina.conf");
+
+        if Self::missing(&path) {
+            let legacy = root.join("open-mpv/open-mpv.conf");
+            if !Self::missing(&legacy) {
+                return Self::load_path(&legacy);
+            }
+
+            crate::applog!("config: {} absent, using defaults", path.display());
+            return Config::default();
+        }
+
         Self::load_path(&path)
+    }
+
+    /// A dangling symlink is a configuration error, not an invitation to reuse old settings.
+    fn missing(path: &Path) -> bool {
+        matches!(path.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
     }
 
     fn load_path(path: &Path) -> Config {
@@ -110,14 +131,10 @@ impl Config {
                 cfg
             }
             Err(error) => {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    crate::applog!("config: {} absent, using defaults", path.display());
-                } else {
-                    eprintln!(
-                        "open-mpv: cannot read config {}: {error}; using defaults",
-                        path.display()
-                    );
-                }
+                eprintln!(
+                    "kina: cannot read config {}: {error}; using defaults",
+                    path.display()
+                );
                 Config::default()
             }
         }
@@ -211,10 +228,7 @@ fn parse_bool(v: &str) -> Option<bool> {
 }
 
 fn warn(origin: &str, lineno: usize, line: &str, msg: &str) {
-    eprintln!(
-        "open-mpv: {origin}:{}: ignoring `{line}`: {msg}",
-        lineno + 1
-    );
+    eprintln!("kina: {origin}:{}: ignoring `{line}`: {msg}", lineno + 1);
 }
 
 /// Extensions routed to glycin (FR-2). This mirrors what the installed
@@ -324,9 +338,33 @@ mod tests {
     }
 
     #[test]
+    fn legacy_config_only_applies_when_kina_config_is_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("open-mpv")).unwrap();
+        std::fs::write(root.join("open-mpv/open-mpv.conf"), "wrap=yes").unwrap();
+        assert!(Config::load_from(root).wrap);
+
+        std::fs::create_dir(root.join("kina")).unwrap();
+        let current = root.join("kina/kina.conf");
+        std::fs::write(&current, "wrap=no").unwrap();
+        assert!(!Config::load_from(root).wrap);
+
+        std::fs::write(&current, "").unwrap();
+        assert!(!Config::load_from(root).wrap);
+
+        std::fs::write(&current, [0xff]).unwrap();
+        assert!(!Config::load_from(root).wrap);
+
+        std::fs::remove_file(&current).unwrap();
+        std::os::unix::fs::symlink("missing", &current).unwrap();
+        assert!(!Config::load_from(root).wrap);
+    }
+
+    #[test]
     fn unreadable_and_non_utf8_config_keep_safe_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("open-mpv.conf");
+        let path = dir.path().join("kina.conf");
         assert_eq!(
             Config::load_path(&path).overlay_timeout,
             Duration::from_secs(2)
@@ -514,7 +552,7 @@ mod tests {
 
         let desktop = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/data/io.github.TheRealShek.OpenMpv.desktop"
+            "/data/io.github.TheRealShek.Kina.desktop"
         ))
         .expect("desktop entry must be readable");
         let registered: BTreeSet<&str> = desktop

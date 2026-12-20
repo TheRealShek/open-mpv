@@ -3,7 +3,8 @@
 # must be removed with the package manager instead.
 set -eu
 
-APP_ID="io.github.TheRealShek.OpenMpv"
+APP_ID="io.github.TheRealShek.Kina"
+OLD_ID="io.github.TheRealShek.OpenMpv"
 LEGACY_APP_ID="dev.thakur.OpenMpv"
 PREFIX="${HOME}/.local"
 SRC_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -49,15 +50,22 @@ ICON_DIR="${DATA_DIR}/icons/hicolor/scalable/apps"
 check_source_ownership "${PREFIX%/}/bin" "$DATA_DIR"
 
 rm -f "${PREFIX%/}/bin/open-mpv" \
+    "${APP_DIR}/${OLD_ID}.desktop" \
+    "${ICON_DIR}/${OLD_ID}.svg" \
+    "${DATA_DIR}/metainfo/${OLD_ID}.metainfo.xml" \
+    "${PREFIX%/}/bin/kina" \
     "${APP_DIR}/${APP_ID}.desktop" \
     "${APP_DIR}/${LEGACY_APP_ID}.desktop" \
     "${ICON_DIR}/${APP_ID}.svg" \
     "${ICON_DIR}/${LEGACY_APP_ID}.svg" \
     "${DATA_DIR}/metainfo/${APP_ID}.metainfo.xml" \
-    "${DATA_DIR}/licenses/open-mpv/LICENSE" \
-    "${DATA_DIR}/licenses/open-mpv/LICENSE.lucide"
+    "${DATA_DIR}/licenses/kina/LICENSE" \
+    "${DATA_DIR}/licenses/kina/LICENSE.lucide"
+rmdir "${DATA_DIR}/licenses/kina" 2>/dev/null || true
+rm -f "${DATA_DIR}/licenses/open-mpv/LICENSE" "${DATA_DIR}/licenses/open-mpv/LICENSE.lucide"
 rmdir "${DATA_DIR}/licenses/open-mpv" 2>/dev/null || true
+
 update-desktop-database "${APP_DIR}" 2>/dev/null || true
 gtk-update-icon-cache -f -t -q "${DATA_DIR}/icons/hicolor" 2>/dev/null || true
 
-echo "Removed open-mpv. Default applications were unchanged."
+echo "Removed Kina. Default applications were unchanged."

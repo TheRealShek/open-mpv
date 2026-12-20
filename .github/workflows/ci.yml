@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
-      XDG_RUNTIME_DIR: /tmp/open-mpv-runtime
+      XDG_RUNTIME_DIR: /tmp/kina-runtime
 
     steps:
       - name: Install Fedora dependencies
@@ -128,9 +128,9 @@ jobs:
           shellcheck packaging/arch/PKGBUILD
           bash -n packaging/arch/PKGBUILD
           sh -n install.sh uninstall.sh packaging/build-rpm.sh
-          desktop-file-validate data/io.github.TheRealShek.OpenMpv.desktop
-          appstreamcli validate --no-net data/io.github.TheRealShek.OpenMpv.metainfo.xml
-          rpmspec -P packaging/fedora/open-mpv.spec >/dev/null
+          desktop-file-validate data/io.github.TheRealShek.Kina.desktop
+          appstreamcli validate --no-net data/io.github.TheRealShek.Kina.metainfo.xml
+          rpmspec -P packaging/fedora/kina.spec >/dev/null
 
       - name: Check formatting
         run: cargo fmt --check

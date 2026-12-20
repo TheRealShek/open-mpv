@@ -230,7 +230,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for ImageView {
-        const NAME: &'static str = "OpenMpvImageView";
+        const NAME: &'static str = "KinaImageView";
         type Type = super::ImageView;
         type ParentType = gtk::Widget;
     }

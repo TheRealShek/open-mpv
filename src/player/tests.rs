@@ -24,7 +24,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for TestPipeline {
-        const NAME: &'static str = "OpenMpvFailureTestPipeline";
+        const NAME: &'static str = "KinaFailureTestPipeline";
         type Type = super::TestPipeline;
         type ParentType = gst::Element;
     }
@@ -124,9 +124,7 @@ pub(crate) fn with_player_events(
 #[test]
 fn refused_pause_and_resume_do_not_commit_state() {
     with_player(|player, pipeline| {
-        player
-            .play(Path::new("/tmp/open-mpv-test.mp4"), None)
-            .unwrap();
+        player.play(Path::new("/tmp/kina-test.mp4"), None).unwrap();
         *pipeline.imp().refuse.lock().unwrap() = Some(gst::StateChange::PlayingToPaused);
         assert!(player.toggle_pause().is_err());
         assert!(player.is_playing());
@@ -349,11 +347,11 @@ fn detached_sink_is_released_after_failed_start_and_stop() {
 }
 
 #[test]
-#[ignore = "requires GNOME/Wayland and OPEN_MPV_TRANSITION_VIDEO; run separately under timeout"]
+#[ignore = "requires GNOME/Wayland and KINA_TRANSITION_VIDEO; run separately under timeout"]
 fn gtk_sink_survives_subtitle_rebuild_and_recovery() {
     gtk4::init().unwrap();
     let video = PathBuf::from(
-        std::env::var_os("OPEN_MPV_TRANSITION_VIDEO").expect("provide a local test video"),
+        std::env::var_os("KINA_TRANSITION_VIDEO").expect("provide a local test video"),
     );
     let dir = tempfile::tempdir().unwrap();
     let subtitle = dir.path().join("valid.srt");
@@ -626,11 +624,11 @@ fn missing_completion_discards_queue_and_navigation_cancels_timeout() {
 }
 
 #[test]
-#[ignore = "requires GTK, GStreamer codecs and OPEN_MPV_TRANSITION_VIDEO; no windows mapped"]
+#[ignore = "requires GTK, GStreamer codecs and KINA_TRANSITION_VIDEO; no windows mapped"]
 fn real_pipeline_seeks_rates_missing_completion_and_cleanup() {
     gtk4::init().unwrap();
     let video = PathBuf::from(
-        std::env::var_os("OPEN_MPV_TRANSITION_VIDEO").expect("provide a local test video"),
+        std::env::var_os("KINA_TRANSITION_VIDEO").expect("provide a local test video"),
     );
     let events = Rc::new(RefCell::new(Vec::new()));
     let observed = events.clone();

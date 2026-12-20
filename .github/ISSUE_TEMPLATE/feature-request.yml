@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a useful change to open-mpv.
+description: Suggest a useful change to Kina.
 title: ""
 body:
   - type: markdown
@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for sharing your idea.
 
-        For large changes, read the [product direction](https://github.com/TheRealShek/open-mpv/blob/main/CONTEXT.md) so you know what open-mpv is trying to become.
+        For large changes, read the [product direction](https://github.com/TheRealShek/kina/blob/main/CONTEXT.md) so you know what Kina is trying to become.
 
   - type: textarea
     id: problem
@@ -21,7 +21,7 @@ body:
   - type: textarea
     id: change
     attributes:
-      label: What should open-mpv do?
+      label: What should Kina do?
       description: Describe the result you want. A simple example is welcome.
     validations:
       required: true

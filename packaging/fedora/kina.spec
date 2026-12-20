@@ -1,12 +1,14 @@
 %global debug_package %{nil}
 
-Name:           open-mpv
+Name:           kina
 Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Minimalist local photo and video viewer
 License:        MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND ISC AND MPL-2.0 AND Unicode-3.0
-URL:            https://github.com/TheRealShek/open-mpv
+URL:            https://github.com/TheRealShek/kina
 Source0:        %{name}-%{version}.tar.gz
+Provides:       open-mpv = %{version}-%{release}
+Obsoletes:      open-mpv < 1.2.0
 ExclusiveArch:  x86_64
 
 BuildRequires:  ImageMagick
@@ -32,7 +34,7 @@ Recommends:     gstreamer1-plugins-bad-free
 Recommends:     gstreamer1-plugins-good
 
 %description
-open-mpv is a fast, distraction-free viewer for local photos and videos on
+Kina is a fast, distraction-free viewer for local photos and videos on
 Fedora Workstation with GNOME and Wayland.
 
 %prep
@@ -55,7 +57,7 @@ for crate_dir in vendor/*; do
             *LGPL*) continue ;;
         esac
         install -D -m 644 "$license_file" \
-            "%{buildroot}%{_licensedir}/open-mpv/dependencies/${crate_name}/$(basename "$license_file")"
+            "%{buildroot}%{_licensedir}/kina/dependencies/${crate_name}/$(basename "$license_file")"
     done
 done
 set -x
@@ -63,19 +65,21 @@ set -x
 %check
 shellcheck -x install.sh uninstall.sh packaging/source-ownership.sh
 sh -n install.sh uninstall.sh
-desktop-file-validate data/io.github.TheRealShek.OpenMpv.desktop
-appstreamcli validate --no-net data/io.github.TheRealShek.OpenMpv.metainfo.xml
-install -d -m 700 %{_builddir}/open-mpv-runtime
-XDG_RUNTIME_DIR=%{_builddir}/open-mpv-runtime \
+desktop-file-validate data/io.github.TheRealShek.Kina.desktop
+appstreamcli validate --no-net data/io.github.TheRealShek.Kina.metainfo.xml
+install -d -m 700 %{_builddir}/kina-runtime
+XDG_RUNTIME_DIR=%{_builddir}/kina-runtime \
     dbus-run-session -- cargo test --frozen --offline
 
 %files
-%license %{_licensedir}/open-mpv
+%license %{_licensedir}/kina
 %doc README.md
+%{_bindir}/kina
 %{_bindir}/open-mpv
 %{_datadir}/applications/io.github.TheRealShek.OpenMpv.desktop
-%{_datadir}/icons/hicolor/scalable/apps/io.github.TheRealShek.OpenMpv.svg
-%{_datadir}/metainfo/io.github.TheRealShek.OpenMpv.metainfo.xml
+%{_datadir}/applications/io.github.TheRealShek.Kina.desktop
+%{_datadir}/icons/hicolor/scalable/apps/io.github.TheRealShek.Kina.svg
+%{_datadir}/metainfo/io.github.TheRealShek.Kina.metainfo.xml
 
 %changelog
 * Sat Dec 19 2026 therealshek <TheRealShek@users.noreply.github.com> - 1.1.0-1

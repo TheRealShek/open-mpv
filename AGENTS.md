@@ -1,6 +1,6 @@
-# Working on open-mpv
+# Working on Kina
 
-open-mpv is a fast, minimal viewer for local photos and videos. It is built for
+Kina is a fast, minimal viewer for local photos and videos. It is built for
 Fedora Workstation, GNOME and Wayland with Rust, GTK4, Glycin, GStreamer and
 GIO.
 
@@ -148,7 +148,7 @@ Tell the user what failed, why and what they can do, when known. Use plain
 language. Keep Rust internals and backtraces in diagnostics, with enough
 context to investigate the problem.
 
-## The easiest ways to break open-mpv
+## The easiest ways to break Kina
 
 ### Apply an old result to new media
 
@@ -214,9 +214,9 @@ cargo test --locked
 cargo build --release --locked
 shellcheck install.sh uninstall.sh packaging/build-rpm.sh
 sh -n install.sh uninstall.sh packaging/build-rpm.sh
-desktop-file-validate data/io.github.TheRealShek.OpenMpv.desktop
-appstreamcli validate --no-net data/io.github.TheRealShek.OpenMpv.metainfo.xml
-rpmspec -P packaging/fedora/open-mpv.spec >/dev/null
+desktop-file-validate data/io.github.TheRealShek.Kina.desktop
+appstreamcli validate --no-net data/io.github.TheRealShek.Kina.metainfo.xml
+rpmspec -P packaging/fedora/kina.spec >/dev/null
 ```
 
 `cargo test` performs real trash and rotate-save operations and needs a user

@@ -1,9 +1,9 @@
 [package]
-name = "open-mpv"
+name = "kina"
 version = "1.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/TheRealShek/open-mpv"
+repository = "https://github.com/TheRealShek/kina"
 
 [dependencies]
 glycin = { version = "3.1.0", features = ["gdk4", "async-io"] }

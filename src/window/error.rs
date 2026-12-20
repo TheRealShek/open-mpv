@@ -114,12 +114,12 @@ mod tests {
     fn restore_rollback_failure_exposes_the_preserved_payload() {
         let error = fileops::RestoreError::Rollback {
             path: "/photos/image.png".into(),
-            preserved: "/trash/.open-mpv-restore-test/payload".into(),
+            preserved: "/trash/.kina-restore-test/payload".into(),
             source: io::Error::from(io::ErrorKind::AlreadyExists),
         };
         assert_eq!(
             message(&error, "Could not restore the file."),
-            "Could not restore the file. The file could not be returned to Trash. It is preserved at /trash/.open-mpv-restore-test/payload. Move it back manually."
+            "Could not restore the file. The file could not be returned to Trash. It is preserved at /trash/.kina-restore-test/payload. Move it back manually."
         );
     }
 

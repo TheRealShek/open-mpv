@@ -1,6 +1,6 @@
-# Contributing to open-mpv
+# Contributing to Kina
 
-open-mpv is built and tested for Fedora Workstation, GNOME and Wayland. Before
+Kina is built and tested for Fedora Workstation, GNOME and Wayland. Before
 changing behavior, read the [product context](CONTEXT.md) and the relevant
 [requirement](docs/REQUIREMENTS.md). Packaging and release work follows the
 [distribution guide](docs/DISTRIBUTION.md).
@@ -18,8 +18,8 @@ sudo dnf install ImageMagick cargo desktop-file-utils gcc git glycin-devel \
 Clone and run the project:
 
 ```sh
-git clone https://github.com/TheRealShek/open-mpv.git
-cd open-mpv
+git clone https://github.com/TheRealShek/kina.git
+cd kina
 cargo run -- <file-or-folder>
 ```
 
@@ -29,13 +29,13 @@ Source scripts refuse package-owned destinations; use DNF for RPM installations.
 
 For experimental Arch/Omarchy packaging, follow the
 [native Arch package guide](docs/DISTRIBUTION.md#arch-linux-and-omarchy).
-It builds a pinned release rather than local source changes. Fedora remains
+It builds a checksummed archive of the checkout. Fedora remains
 the reference for full platform verification.
 
 On Arch, once the package guide's build and runtime dependencies are installed,
 use `cargo run --locked -- <file-or-folder>` from this checkout to test local
 changes. Run the Cargo checks below against the checkout as well: `makepkg`
-tests the pinned release with its packaging patch, not your working tree.
+tests the snapshot you archived.
 Validate recipe changes with `shellcheck packaging/arch/PKGBUILD` and
 `bash -n packaging/arch/PKGBUILD`, then rebuild and test the package lifecycle
 as described in the distribution guide. Fedora CI remains required.
@@ -43,7 +43,7 @@ as described in the distribution guide. Fedora CI remains required.
 The build embeds the viewer's SVG icons using `glib-compile-resources`, supplied
 by GLib with the development stack above. Viewer icons come from Lucide. See the
 [icon source and adaptation notes](data/icons/README.md) before adding or updating
-them. Use the `open-mpv-` icon names in widgets and state updates so desktop themes
+them. Use the `kina-` icon names in widgets and state updates so desktop themes
 do not replace them.
 GTK's symbolic parser requires paint classes on each shape rather than inherited
 group styles. Outline shapes use `transparent-fill foreground-stroke`; solid

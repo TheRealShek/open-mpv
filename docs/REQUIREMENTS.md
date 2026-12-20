@@ -1,4 +1,4 @@
-# open-mpv — Requirements
+# Kina — Requirements
 
 [../CONTEXT.md](../CONTEXT.md) defines the product language and boundaries.
 This document contains only behavior and quality promises that can be verified.
@@ -205,7 +205,7 @@ new product decisions rather than incidental implementation.
 
 ### FR-7 — Single application workspace
 
-- **FR-7.1** The permanent application ID is `io.github.TheRealShek.OpenMpv`.
+- **FR-7.1** The permanent application ID is `io.github.TheRealShek.Kina`.
 - **FR-7.1** GTK application activation provides one process and one active Workspace.
   Opening another path replaces the current media and raises the Workspace once,
   before asynchronous scan or decoding completes. Startup and deliberate activation
@@ -217,8 +217,9 @@ new product decisions rather than incidental implementation.
 ### FR-8 — Configuration and Preferences
 
 - **FR-8.1** The canonical optional config is
-  `~/.config/open-mpv/open-mpv.conf`, using `key=value` lines and whole-line
-  `#` comments. Documented configuration examples must parse exactly as shown.
+  `~/.config/kina/kina.conf`, using `key=value` lines and whole-line
+  `#` comments. Only when absent, read the legacy file described in
+  [Configuration](CONFIGURATION.md). Documented configuration examples must parse exactly as shown.
 - **FR-8.2** Supported settings include background, sort, reverse, wrap, initial fit,
   overlay delay, pointer hiding, video looping, volume, fullscreen, subtitles,
   video previews, cache policy and typed keybindings. `none` removes a default
@@ -341,7 +342,7 @@ new product decisions rather than incidental implementation.
   The source path is captured at invocation; navigation cannot retarget a pending
   request. Target checks and launch are asynchronous. Missing targets and launcher
   failures produce non-modal messages identifying the original target; cancellation
-  is silent and shutdown cancels pending work. Selecting open-mpv itself follows
+  is silent and shutdown cancels pending work. Selecting Kina itself follows
   ordinary single-instance activation. External editor saves use FR-3.5 image
   refresh; handoff adds no video reload or playback restoration behavior.
 
@@ -420,7 +421,7 @@ new product decisions rather than incidental implementation.
   through the native GStreamer stack.
 - **NFR-3.1** File replacement and generated cache entries use safe, atomic writes and do
   not follow predictable attacker-controlled temporary paths.
-- **NFR-2.2** open-mpv has no account, telemetry, network media, background service or
+- **NFR-2.2** Kina has no account, telemetry, network media, background service or
   persistent library. Standard desktop thumbnails and explicit config/media
   saves are the only accepted persistent state beyond packaging.
 

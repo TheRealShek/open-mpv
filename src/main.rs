@@ -17,8 +17,10 @@ use gtk::prelude::*;
 
 fn main() -> gtk::glib::ExitCode {
     log::init();
+    gtk::glib::set_application_name("Kina");
+
     let app = gtk::Application::builder()
-        .application_id("io.github.TheRealShek.OpenMpv")
+        .application_id("io.github.TheRealShek.Kina")
         .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
         .build();
 

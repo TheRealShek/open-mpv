@@ -342,7 +342,7 @@ impl App {
                     match result {
                         Ok(outcome) => app.apply_open_outcome(outcome),
                         Err(error) => {
-                            eprintln!("open-mpv: folder scan worker panicked: {error:?}");
+                            eprintln!("kina: folder scan worker panicked: {error:?}");
                             app.show_error(
                                 &requested_path,
                                 "Could not read the folder. Try opening it again.",
@@ -481,7 +481,7 @@ impl App {
             Err(error) => {
                 if !error.matches(gio::IOErrorEnum::Cancelled) {
                     eprintln!(
-                        "open-mpv: cannot monitor folder {}: {error}",
+                        "kina: cannot monitor folder {}: {error}",
                         directory.display()
                     );
                 }
@@ -647,7 +647,7 @@ impl App {
                     let subtitle = match result {
                         Ok(subtitle) => subtitle,
                         Err(error) => {
-                            eprintln!("open-mpv: subtitle scan worker panicked: {error:?}");
+                            eprintln!("kina: subtitle scan worker panicked: {error:?}");
                             app.show_toast(
                                 "Could not look for local subtitles. You can add them manually.",
                             );
@@ -687,12 +687,12 @@ impl App {
             && let Some(player) = self.player.borrow_mut().take()
             && let Err(error) = player.stop()
         {
-            eprintln!("open-mpv: replacing player: {error}");
+            eprintln!("kina: replacing player: {error}");
         }
         let player = match self.player() {
             Ok(player) => player,
             Err(e) => {
-                eprintln!("open-mpv: play {}: {e}", path.display());
+                eprintln!("kina: play {}: {e}", path.display());
                 self.show_error(path, &error::message(&e, "Could not play the video."));
                 return;
             }
@@ -704,7 +704,7 @@ impl App {
             None => player.play(path, subtitle),
         };
         if let Err(e) = result {
-            eprintln!("open-mpv: play {}: {e}", path.display());
+            eprintln!("kina: play {}: {e}", path.display());
             self.show_error(path, &error::message(&e, "Could not play the video."));
             return;
         }
@@ -742,7 +742,7 @@ impl App {
             .is_some_and(|player| player.has_external_subtitle());
         let snapshots = if let Some(p) = self.player.borrow().as_ref() {
             if let Err(error) = p.stop() {
-                eprintln!("open-mpv: stopping video: {error}");
+                eprintln!("kina: stopping video: {error}");
                 discard_player = true;
             }
             Some((p.audio_snapshot(), p.subtitle_snapshot()))
@@ -810,7 +810,7 @@ impl App {
         if let Some(player) = self.player.borrow_mut().take()
             && let Err(error) = player.stop()
         {
-            eprintln!("open-mpv: shutdown player: {error}");
+            eprintln!("kina: shutdown player: {error}");
         }
 
         crate::applog!(
@@ -868,7 +868,7 @@ impl App {
                                 path: request.path,
                                 source,
                             };
-                            eprintln!("open-mpv: {error}");
+                            eprintln!("kina: {error}");
                             if matches!(&error, player::PlayerError::SubtitleFile { source, .. }
                                 if source.kind() == std::io::ErrorKind::InvalidInput)
                             {
@@ -881,7 +881,7 @@ impl App {
                             }
                         }
                         Err(error) => {
-                            eprintln!("open-mpv: subtitle attachment worker panicked: {error:?}");
+                            eprintln!("kina: subtitle attachment worker panicked: {error:?}");
                             app.show_toast("Could not check the subtitle file. Try another file.");
                         }
                     }
@@ -908,7 +908,7 @@ impl App {
                 self.flash(&format!("Subtitles: {name}"));
             }
             Err(error) => {
-                eprintln!("open-mpv: attaching subtitle {}: {error}", path.display());
+                eprintln!("kina: attaching subtitle {}: {error}", path.display());
                 if !player.has_video() {
                     if let Some(video) = self.current_path() {
                         self.show_error(
@@ -1124,17 +1124,17 @@ impl App {
             set_icon(
                 &self.play_btn,
                 if player.is_playing() {
-                    "open-mpv-media-playback-pause-symbolic"
+                    "kina-media-playback-pause-symbolic"
                 } else {
-                    "open-mpv-media-playback-start-symbolic"
+                    "kina-media-playback-start-symbolic"
                 },
             );
             set_icon(
                 &self.mute_btn,
                 if player.is_muted() {
-                    "open-mpv-audio-volume-muted-symbolic"
+                    "kina-audio-volume-muted-symbolic"
                 } else {
-                    "open-mpv-audio-volume-high-symbolic"
+                    "kina-audio-volume-high-symbolic"
                 },
             );
             self.update_playback_rate(player.playback_rate());
@@ -1395,9 +1395,9 @@ impl App {
         self.set_control_visible(&self.animation_btn, animation.is_some() && !marking);
         if let Some(playback) = animation.as_ref() {
             self.animation_btn.set_icon_name(if playback.paused() {
-                "open-mpv-media-playback-start-symbolic"
+                "kina-media-playback-start-symbolic"
             } else {
-                "open-mpv-media-playback-pause-symbolic"
+                "kina-media-playback-pause-symbolic"
             });
             self.animation_btn
                 .set_tooltip_text(Some(if playback.paused() {
@@ -1506,7 +1506,7 @@ impl App {
                 }
             }
             player::Event::StateError(error) => {
-                eprintln!("open-mpv: playback failed: {error}");
+                eprintln!("kina: playback failed: {error}");
                 if let Some(path) = self.current_path() {
                     self.show_error(
                         &path,
@@ -1518,7 +1518,7 @@ impl App {
                 let path = self.current_path();
                 self.stop_video();
                 if let Some(path) = path {
-                    eprintln!("open-mpv: playback {}: {error}", path.display());
+                    eprintln!("kina: playback {}: {error}", path.display());
                     self.show_error(&path, &error::message(&error, "Could not play the video. The file may be damaged or need an additional codec."));
                 }
             }
@@ -1526,13 +1526,13 @@ impl App {
                 let path = self.current_path();
                 self.stop_video();
                 if let Some(path) = path {
-                    eprintln!("open-mpv: missing video decoder: {description}");
+                    eprintln!("kina: missing video decoder: {description}");
                     self.show_error(&path, "A video codec is missing. Check the video packages listed in Troubleshooting.");
                 }
             }
             player::Event::SubtitleError(description) => {
                 if self.is_video_showing() {
-                    eprintln!("open-mpv: subtitle error: {description}");
+                    eprintln!("kina: subtitle error: {description}");
                     self.show_toast("Could not display the subtitles. Try another subtitle file.");
                 }
             }
@@ -1648,7 +1648,7 @@ impl App {
                         Ok(frame) => frame,
                         Err(error) => {
                             if let Some(path) = app.current_path() {
-                                eprintln!("open-mpv: animation {}: {error}", path.display());
+                                eprintln!("kina: animation {}: {error}", path.display());
                                 app.show_error(
                                     &path,
                                     &error::message(
@@ -1756,7 +1756,7 @@ impl App {
                             );
                             app.view.update_texture(frame.texture());
                         }
-                        Err(error) => eprintln!("open-mpv: SVG rerender: {error}"),
+                        Err(error) => eprintln!("kina: SVG rerender: {error}"),
                     }
                 }
                 let Some(next) = next else { return };
@@ -1821,7 +1821,7 @@ impl App {
                         self.apply_decoded(path, decoded, mime, generation);
                     }
                     Err(error) => {
-                        eprintln!("open-mpv: decode {}: {error}", path.display());
+                        eprintln!("kina: decode {}: {error}", path.display());
                         self.on_decode_failed(
                             &path,
                             &error::message(&error, "Could not open the image."),
@@ -1871,7 +1871,7 @@ impl App {
     }
 
     fn show_error(self: &Rc<Self>, path: &Path, message: &str) {
-        eprintln!("open-mpv: error: {}: {message}", path.display());
+        eprintln!("kina: error: {}: {message}", path.display());
         let belongs_to_destination = self.navigation.borrow().current_path() == Some(path);
         self.clear_media();
         if !belongs_to_destination {
@@ -1990,8 +1990,7 @@ impl App {
         self.name_label.set_text(name.as_deref().unwrap_or(""));
         self.name_label.set_tooltip_text(name.as_deref());
         self.set_control_visible(&self.info_bar, name.is_some());
-        self.win
-            .set_title(Some(name.as_deref().unwrap_or("open-mpv")));
+        self.win.set_title(Some(name.as_deref().unwrap_or("Kina")));
     }
 
     fn update_pos_label(&self) {
@@ -2095,7 +2094,7 @@ impl App {
                     Err(e) => {
                         app.recover_failed_trash(&token, recovery.as_ref());
                         app.operations.borrow_mut().cancel_trash(&token);
-                        eprintln!("open-mpv: error: {e}");
+                        eprintln!("kina: error: {e}");
                         if !app.shutting_down.get() {
                             app.show_toast(&error::message(
                                 &e,
@@ -2196,7 +2195,7 @@ impl App {
                     }
                     Err(e) => {
                         app.operations.borrow_mut().cancel_undo(&token);
-                        eprintln!("open-mpv: error: {e}");
+                        eprintln!("kina: error: {e}");
                         if !app.shutting_down.get() {
                             app.show_toast(&error::message(
                                 e.as_ref(),
@@ -2257,7 +2256,7 @@ impl App {
                                         "Saved {}, but could not confirm it reached storage: {source}",
                                         path.display()
                                     );
-                                    eprintln!("open-mpv: warning: {warning}");
+                                    eprintln!("kina: warning: {warning}");
                                     app.show_toast("The rotation was saved, but storage could not confirm it is safely written.");
                                 }
                             }
@@ -2271,7 +2270,7 @@ impl App {
                     }
                     Err(e) => {
                         app.operations.borrow_mut().cancel_save(&token);
-                        eprintln!("open-mpv: error: {e}");
+                        eprintln!("kina: error: {e}");
                         if !app.shutting_down.get() {
                             app.show_toast(&error::message(&e, "Could not save the rotation."));
                         }
@@ -2754,7 +2753,7 @@ impl App {
                     self.flash("Paused");
                 }
                 Some(Err(error)) => {
-                    eprintln!("open-mpv: playback command: {error}");
+                    eprintln!("kina: playback command: {error}");
                     self.show_toast("Could not change playback. Try opening the video again.");
                 }
                 None => {}
@@ -3245,8 +3244,7 @@ mod tests {
 
     /// A three-image folder on disk, which is what `Folder` reads.
     fn folder_of(name: &str, files: &[&str]) -> (std::path::PathBuf, Folder) {
-        let dir =
-            std::env::temp_dir().join(format!("open-mpv-window-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kina-window-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for f in files {
@@ -3276,7 +3274,7 @@ mod tests {
         use super::*;
         gtk::init().expect("GNOME/Wayland test requires GTK");
         let gtk_app = gtk::Application::builder()
-            .application_id("io.github.TheRealShek.OpenMpv.PointerTest")
+            .application_id("io.github.TheRealShek.Kina.PointerTest")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
             .build();
         gtk_app.register(gio::Cancellable::NONE).unwrap();
@@ -3331,7 +3329,7 @@ mod tests {
         use super::*;
         gtk::init().expect("GNOME/Wayland test requires GTK");
         let gtk_app = gtk::Application::builder()
-            .application_id("io.github.TheRealShek.OpenMpv.FailureTest")
+            .application_id("io.github.TheRealShek.Kina.FailureTest")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
             .build();
         gtk_app.register(gio::Cancellable::NONE).unwrap();
@@ -3341,7 +3339,7 @@ mod tests {
         ] {
             crate::player::tests::with_player(|player, pipeline| {
                 let app = App::new(&gtk_app, Config::default());
-                let video = PathBuf::from("/tmp/open-mpv-failure-test.mp4");
+                let video = PathBuf::from("/tmp/kina-failure-test.mp4");
                 player.play(&video, None).unwrap();
                 *app.media.borrow_mut() = MediaState::Video(video);
                 *app.player.borrow_mut() = Some(Rc::new(player));
@@ -3385,7 +3383,7 @@ mod tests {
 
         gtk::init().unwrap();
         let gtk_app = gtk::Application::builder()
-            .application_id("io.github.TheRealShek.OpenMpv.SubtitleTest")
+            .application_id("io.github.TheRealShek.Kina.SubtitleTest")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
             .build();
         gtk_app.register(gio::Cancellable::NONE).unwrap();

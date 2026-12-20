@@ -13,13 +13,20 @@ check_source_ownership() {
     for source_path in \
         "$1/open-mpv" \
         "$2/applications/io.github.TheRealShek.OpenMpv.desktop" \
-        "$2/applications/dev.thakur.OpenMpv.desktop" \
         "$2/icons/hicolor/scalable/apps/io.github.TheRealShek.OpenMpv.svg" \
-        "$2/icons/hicolor/scalable/apps/dev.thakur.OpenMpv.svg" \
         "$2/metainfo/io.github.TheRealShek.OpenMpv.metainfo.xml" \
         "$2/licenses/open-mpv/LICENSE" \
         "$2/licenses/open-mpv/LICENSE.lucide" \
         "$2/licenses/open-mpv" \
+        "$1/kina" \
+        "$2/applications/io.github.TheRealShek.Kina.desktop" \
+        "$2/applications/dev.thakur.OpenMpv.desktop" \
+        "$2/icons/hicolor/scalable/apps/io.github.TheRealShek.Kina.svg" \
+        "$2/icons/hicolor/scalable/apps/dev.thakur.OpenMpv.svg" \
+        "$2/metainfo/io.github.TheRealShek.Kina.metainfo.xml" \
+        "$2/licenses/kina/LICENSE" \
+        "$2/licenses/kina/LICENSE.lucide" \
+        "$2/licenses/kina" \
         "$2/applications/mimeinfo.cache" \
         "$2/icons/hicolor/icon-theme.cache"; do
         # Resolve parent aliases and also check a final symlink's target: tools

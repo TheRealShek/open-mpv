@@ -58,7 +58,7 @@ jobs:
       CARGO_TERM_COLOR: always
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-      XDG_RUNTIME_DIR: /tmp/open-mpv-runtime
+      XDG_RUNTIME_DIR: /tmp/kina-runtime
 
     steps:
       - name: Install Fedora dependencies
@@ -116,8 +116,8 @@ jobs:
           python3 -m unittest discover -s "$RUNNER_TEMP/release-tools/packaging/tests" -v
           shellcheck -x install.sh uninstall.sh packaging/build-rpm.sh packaging/source-ownership.sh
           sh -n install.sh uninstall.sh packaging/build-rpm.sh
-          desktop-file-validate data/io.github.TheRealShek.OpenMpv.desktop
-          appstreamcli validate --no-net data/io.github.TheRealShek.OpenMpv.metainfo.xml
+          desktop-file-validate data/io.github.TheRealShek.Kina.desktop
+          appstreamcli validate --no-net data/io.github.TheRealShek.Kina.metainfo.xml
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           dbus-run-session -- cargo test --locked
@@ -125,45 +125,57 @@ jobs:
 
       - name: Build and inspect RPM
         run: |
-          if [ ! -f dist/open-mpv-fedora44-x86_64.rpm ]; then
+          if [ ! -f dist/kina-fedora44-x86_64.rpm ]; then
             ./packaging/build-rpm.sh "$RELEASE_TAG"
           fi
-          test "$(rpm -qp --qf '%{NAME}:%{VERSION}:%{ARCH}' dist/open-mpv-fedora44-x86_64.rpm)" = "open-mpv:${RELEASE_TAG#v}:x86_64"
+          test "$(rpm -qp --qf '%{NAME}:%{VERSION}:%{ARCH}' dist/kina-fedora44-x86_64.rpm)" = "kina:${RELEASE_TAG#v}:x86_64"
           (cd dist && sha256sum -c SHA256SUMS)
-          rpmlint dist/open-mpv-fedora44-x86_64.rpm
-          rpm -qpl dist/open-mpv-fedora44-x86_64.rpm
-          rpm -qp --requires dist/open-mpv-fedora44-x86_64.rpm
-          rpm -qp --provides dist/open-mpv-fedora44-x86_64.rpm | grep -q 'mimehandler(image/jpeg)'
-          rpm -qp --provides dist/open-mpv-fedora44-x86_64.rpm | grep -q 'mimehandler(video/mp4)'
+          rpmlint dist/kina-fedora44-x86_64.rpm
+          rpm -qpl dist/kina-fedora44-x86_64.rpm
+          rpm -qp --requires dist/kina-fedora44-x86_64.rpm
+          rpm -qp --provides dist/kina-fedora44-x86_64.rpm | grep -q 'mimehandler(image/jpeg)'
+          rpm -qp --provides dist/kina-fedora44-x86_64.rpm | grep -q 'mimehandler(video/mp4)'
 
       - name: Test package lifecycle
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          dnf -y install ./dist/open-mpv-fedora44-x86_64.rpm
-          rpm -V open-mpv
-          test -x /usr/bin/open-mpv
+          dnf -y install ./dist/kina-fedora44-x86_64.rpm
+          rpm -V kina
+          test -x /usr/bin/kina
+          test "$(readlink /usr/bin/open-mpv)" = kina
           desktop-file-validate /usr/share/applications/io.github.TheRealShek.OpenMpv.desktop
-          dnf -y reinstall ./dist/open-mpv-fedora44-x86_64.rpm
-          rpm -V open-mpv
-          dnf -y remove open-mpv
+          desktop-file-validate /usr/share/applications/io.github.TheRealShek.Kina.desktop
+          dnf -y reinstall ./dist/kina-fedora44-x86_64.rpm
+          rpm -V kina
+          dnf -y remove kina
+          test ! -e /usr/bin/kina
           test ! -e /usr/bin/open-mpv
+          test ! -L /usr/bin/open-mpv
           test ! -e /usr/share/applications/io.github.TheRealShek.OpenMpv.desktop
-          test ! -e /usr/share/licenses/open-mpv
-          test ! -e /usr/share/metainfo/io.github.TheRealShek.OpenMpv.metainfo.xml
+          test ! -e /usr/share/applications/io.github.TheRealShek.Kina.desktop
+          test ! -e /usr/share/licenses/kina
+          test ! -e /usr/share/metainfo/io.github.TheRealShek.Kina.metainfo.xml
 
           python3 "$RUNNER_TEMP/release-tools/packaging/release.py" predecessor --tag "$RELEASE_TAG"
           if [ -f dist/previous.rpm ]; then
             previous_rpm=dist/previous.rpm
             previous_evr=$(rpm -qp --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' "$previous_rpm")
-            current_evr=$(rpm -qp --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' dist/open-mpv-fedora44-x86_64.rpm)
+            current_evr=$(rpm -qp --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' dist/kina-fedora44-x86_64.rpm)
             dnf -y install "$previous_rpm"
-            dnf -y install ./dist/open-mpv-fedora44-x86_64.rpm
-            test "$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' open-mpv)" = "$current_evr"
-            dnf -y downgrade "$previous_rpm"
-            test "$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' open-mpv)" = "$previous_evr"
-            dnf -y install ./dist/open-mpv-fedora44-x86_64.rpm
-            dnf -y remove open-mpv
+            dnf -y install ./dist/kina-fedora44-x86_64.rpm
+            test "$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' kina)" = "$current_evr"
+            previous_name=$(rpm -qp --qf '%{NAME}' "$previous_rpm")
+            if [ "$previous_name" = open-mpv ]; then
+              if rpm -q open-mpv; then exit 1; fi
+              dnf -y remove kina
+              dnf -y install "$previous_rpm"
+            else
+              dnf -y downgrade "$previous_rpm"
+            fi
+            test "$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' "$previous_name")" = "$previous_evr"
+            dnf -y install ./dist/kina-fedora44-x86_64.rpm
+            dnf -y remove kina
           fi
 
       - name: Resume draft GitHub release

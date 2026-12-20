@@ -88,11 +88,7 @@ impl App {
             if dialog_was_cancelled(&error) {
                 return;
             }
-            eprintln!(
-                "open-mpv: {} {}: {error}",
-                handoff.failure(),
-                path.display()
-            );
+            eprintln!("kina: {} {}: {error}", handoff.failure(), path.display());
             self.show_toast(&failure_message(handoff, path, &error));
         }
     }

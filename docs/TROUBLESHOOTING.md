@@ -1,8 +1,8 @@
-# Troubleshooting open-mpv
+# Troubleshooting Kina
 
 ## Images do not open
 
-Check that Fedora's `glycin-loaders` or Arch's `glycin` is installed. open-mpv
+Check that Fedora's `glycin-loaders` or Arch's `glycin` is installed. Kina
 uses the image loaders available through glycin, so a missing loader can leave
 a format unavailable.
 
@@ -34,14 +34,15 @@ installed.
 
 ## Read the diagnostics
 
-open-mpv writes diagnostic messages to stderr. When it was opened from Files,
+Kina writes diagnostic messages to stderr. When it was opened from Files,
 read them from the journal:
 
 ```sh
-journalctl -b _COMM=open-mpv
+journalctl -b _COMM=kina
 ```
 
-Add `-f` to follow the log while reproducing a problem. Set `OPEN_MPV_LOG=0` to
+Kina honors `OPEN_MPV_LOG` when `KINA_LOG` is unset.
+Add `-f` to follow the log while reproducing a problem. Set `KINA_LOG=0` to
 hide routine diagnostics; errors are still reported.
 
 For video, the diagnostics include the encoded stream and selected decoder,
@@ -68,7 +69,7 @@ For real decoding, provide a disposable fixture folder with at least 12 valid
 images (for example, 12 MP PNGs) and run:
 
 ```sh
-OPEN_MPV_STRESS_DIR=/path/to/fixtures cargo test --release --locked window::decode_tests::sustained_real_decodes -- --ignored --exact --nocapture
+KINA_STRESS_DIR=/path/to/fixtures cargo test --release --locked window::decode_tests::sustained_real_decodes -- --ignored --exact --nocapture
 ```
 
 This performs six rounds of 200 selections, 25 ms apart, with a three-second
@@ -98,10 +99,10 @@ For a reproducible panic, build the affected source revision with debug symbols:
 
 ```sh
 cargo build --profile diagnostic --locked
-RUST_BACKTRACE=1 ./target/diagnostic/open-mpv /path/to/media
+RUST_BACKTRACE=1 ./target/diagnostic/kina /path/to/media
 ```
 
-Close any running open-mpv first so the single-instance request reaches this
+Close any running Kina first so the single-instance request reaches this
 build. The diagnostic profile keeps release optimization but retains Rust debug
 information and symbols. A panic backtrace should include application function
 names and source lines. Use `RUST_BACKTRACE=full` for the unabridged stack. Keep

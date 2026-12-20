@@ -17,7 +17,7 @@ def hyprland(command):
 def window(pid):
     matches = [client for client in hyprland("clients") if client.get("pid") == pid]
     if len(matches) > 1:
-        raise RuntimeError(f"expected one open-mpv window, found {len(matches)}")
+        raise RuntimeError(f"expected one Kina window, found {len(matches)}")
     return matches[0] if matches else None
 
 
@@ -52,20 +52,20 @@ def make_video(path, seconds):
 
 
 def main(binary):
-    if any(client.get("class") == "io.github.TheRealShek.OpenMpv"
+    if any(client.get("class") == "io.github.TheRealShek.Kina"
            for client in hyprland("clients")):
-        raise RuntimeError("close the existing open-mpv window before this check")
+        raise RuntimeError("close the existing Kina window before this check")
 
-    with tempfile.TemporaryDirectory(prefix="open-mpv-idle-") as directory:
+    with tempfile.TemporaryDirectory(prefix="kina-idle-") as directory:
         config_dir = Path(directory) / "config"
-        config_file = config_dir / "open-mpv" / "open-mpv.conf"
+        config_file = config_dir / "kina" / "kina.conf"
         config_file.parent.mkdir(parents=True)
         config_file.write_text("loop=no\n")
         app_env = {**os.environ, "XDG_CONFIG_HOME": str(config_dir)}
         video = Path(directory) / "video.mp4"
         make_video(video, 30)
 
-        with (Path(directory) / "open-mpv.log").open("w+") as log:
+        with (Path(directory) / "kina.log").open("w+") as log:
             app = subprocess.Popen([str(binary.resolve()), str(video)],
                                    stdout=log, stderr=log, env=app_env)
             try:
@@ -79,9 +79,9 @@ def main(binary):
                 subprocess.run(["wtype", "-k", "Escape"], check=True)
                 app.wait(timeout=5)
                 if app.returncode != 0:
-                    raise RuntimeError(f"open-mpv exited with status {app.returncode}")
+                    raise RuntimeError(f"Kina exited with status {app.returncode}")
                 if any(client.get("pid") == app.pid for client in hyprland("clients")):
-                    raise RuntimeError("open-mpv window remains after exit")
+                    raise RuntimeError("Kina window remains after exit")
                 print("Idle inhibition follows play, pause, resume and exit")
             except Exception:
                 log.seek(0)
@@ -110,7 +110,7 @@ def main(binary):
                 wait_for_inhibition(app.pid, False)
                 log.flush()
                 if "player: seek to" not in eos_log.read_text():
-                    raise RuntimeError("seek after natural end did not reach open-mpv")
+                    raise RuntimeError("seek after natural end did not reach Kina")
                 require_focus(app.pid)
                 subprocess.run(["wtype", "-k", "space"], check=True)
                 wait_for_inhibition(app.pid, True)
@@ -153,5 +153,5 @@ def main(binary):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        raise SystemExit("usage: check-idle.py /path/to/open-mpv")
+        raise SystemExit("usage: check-idle.py /path/to/kina")
     main(Path(sys.argv[1]))
