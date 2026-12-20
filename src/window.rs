@@ -87,6 +87,18 @@ enum Arrival {
     Step { direction: Direction, budget: u32 },
 }
 
+enum DecodeTarget {
+    Opening,
+    Selected(u64, Arrival),
+}
+
+type DecodeResult = Result<(Rc<Decoded>, String), loader::DecodeError>;
+
+struct Opening {
+    path: PathBuf,
+    result: Option<DecodeResult>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SaveBlockReason {
     Detached,
@@ -206,7 +218,8 @@ pub(crate) struct App {
     animation: RefCell<Option<Rc<animation::Playback>>>,
     animation_btn: gtk::Button,
     cache: loader::Cache,
-    decodes: RefCell<loader::Scheduler<(u64, Arrival)>>,
+    decodes: RefCell<loader::Scheduler<DecodeTarget>>,
+    opening: RefCell<Option<Opening>>,
     editable_mimes: RefCell<Option<BTreeSet<String>>>,
     /// Created on the first video (lazy GStreamer init, NFR-1.1) and
     /// reused; `None` also while videos have never been opened.
@@ -320,6 +333,7 @@ impl App {
             self.clear_media();
         }
         self.present_default();
+        self.cancel_open_decode();
         let Some(job) = self.open_scans.borrow_mut().request(path.to_path_buf()) else {
             return;
         };
@@ -329,10 +343,7 @@ impl App {
             let mut job = job;
             loop {
                 let requested_path = job.request.clone();
-                let result = gio::spawn_blocking(move || {
-                    Folder::scan_target(&job.request, sort, &job.cancelled)
-                })
-                .await;
+                let result = Self::scan_open(&weak, job, sort).await;
                 let Some(app) = weak.upgrade() else { return };
                 let (current, next) = app.open_scans.borrow_mut().finish();
                 if app.shutting_down.get() {
@@ -340,7 +351,15 @@ impl App {
                 }
                 if current {
                     match result {
-                        Ok(outcome) => app.apply_open_outcome(outcome),
+                        Ok((outcome, unchanged)) => {
+                            if !unchanged {
+                                app.cancel_open_decode();
+                                if let OpenOutcome::File { path, .. } = &outcome {
+                                    app.cache.invalidate(path);
+                                }
+                            }
+                            app.apply_open_outcome(outcome);
+                        }
                         Err(error) => {
                             eprintln!("kina: folder scan worker panicked: {error:?}");
                             app.show_error(
@@ -375,12 +394,31 @@ impl App {
                 }
             }
             OpenOutcome::File { path, folder } => {
-                self.install_folder(folder);
-                let idx = self.navigation.borrow().index_of(&path);
-                match idx {
-                    Some(idx) => self.show_index(idx, Arrival::Direct),
-                    None => self.show_error(&path, &excluded_path_message(&path)),
+                let opening = self.opening.take().filter(|opening| opening.path == path);
+                if opening.is_some() {
+                    // Preserve the validated job for promotion by show_destination.
+                    self.set_folder(folder);
+                } else {
+                    self.install_folder(folder);
                 }
+
+                let idx = self.navigation.borrow().index_of(&path);
+                let Some(destination) =
+                    idx.and_then(|idx| self.navigation.borrow_mut().select(idx))
+                else {
+                    self.show_error(&path, &excluded_path_message(&path));
+                    return;
+                };
+                if let Some(result) = opening.and_then(|opening| opening.result) {
+                    match result {
+                        Ok((decoded, mime)) => self.cache.put_foreground(path, decoded, mime),
+                        Err(error) => {
+                            self.image_decode_failed(&path, &error, Arrival::Direct);
+                            return;
+                        }
+                    }
+                }
+                self.show_destination(destination, Arrival::Direct);
             }
         }
     }
@@ -456,9 +494,14 @@ impl App {
     }
 
     fn install_folder(self: &Rc<Self>, folder: Folder) {
+        self.opening.take();
+        self.decodes.borrow_mut().cancel_all();
+        self.set_folder(folder);
+    }
+
+    fn set_folder(self: &Rc<Self>, folder: Folder) {
         self.fs_refresh_timer.cancel();
         self.sidecar_scans.borrow_mut().cancel_all();
-        self.decodes.borrow_mut().cancel_all();
         let len = folder.len();
         self.fs_queries.borrow_mut().cancel_all();
         let (directory, set) = {
@@ -562,9 +605,23 @@ impl App {
             self.apply_decoded(path, decoded, mime, generation);
             None
         } else {
-            Some((path, (generation, arrival)))
+            Some((path, DecodeTarget::Selected(generation, arrival)))
         };
         self.schedule_decodes(idx, arrival, foreground);
+    }
+
+    fn image_decode_failed(
+        self: &Rc<Self>,
+        path: &Path,
+        error: &loader::DecodeError,
+        arrival: Arrival,
+    ) {
+        eprintln!("kina: decode {}: {error}", path.display());
+        self.on_decode_failed(
+            path,
+            &error::message(error, "Could not open the image."),
+            arrival,
+        );
     }
 
     /// A file did not decode. Stepping through a folder carries on in the
@@ -784,6 +841,7 @@ impl App {
         // sources, then prevent monitors and timers from scheduling more UI
         // work while the close request proceeds.
         self.open_scans.borrow_mut().cancel_all();
+        self.opening.take();
         self.subtitle_attachments.borrow_mut().cancel_all();
         self.sidecar_scans.borrow_mut().cancel_all();
         self.navigation.borrow_mut().supersede();
@@ -1788,12 +1846,23 @@ impl App {
         });
     }
 
+    fn invalidate_decode(&self, path: &Path) {
+        self.cache.invalidate(path);
+        self.decodes.borrow_mut().invalidate(path);
+        if let Some(opening) = self.opening.borrow_mut().as_mut()
+            && opening.path == path
+        {
+            opening.result = None;
+        }
+    }
+
     fn schedule_decodes(
         self: &Rc<Self>,
         index: usize,
         arrival: Arrival,
-        foreground: Option<(PathBuf, (u64, Arrival))>,
+        foreground: Option<(PathBuf, DecodeTarget)>,
     ) {
+        self.cancel_open_decode();
         let neighbors: Vec<PathBuf> = {
             let navigation = self.navigation.borrow();
             let mut indices = [index.checked_sub(1), Some(index + 1)];
@@ -1844,14 +1913,15 @@ impl App {
         }
     }
 
-    fn on_decode_completed(
-        self: &Rc<Self>,
-        path: PathBuf,
-        result: Result<(Rc<Decoded>, String), loader::DecodeError>,
-    ) {
+    fn on_decode_completed(self: &Rc<Self>, path: PathBuf, result: DecodeResult) {
         let interest = self.decodes.borrow_mut().finish(&path);
         match interest {
-            Some(loader::Interest::Foreground((generation, arrival)))
+            Some(loader::Interest::Foreground(DecodeTarget::Opening)) => {
+                if let Some(opening) = self.opening.borrow_mut().as_mut() {
+                    opening.result = Some(result);
+                }
+            }
+            Some(loader::Interest::Foreground(DecodeTarget::Selected(generation, arrival)))
                 if self.navigation.borrow().is_current_generation(generation) =>
             {
                 match result {
@@ -1861,12 +1931,7 @@ impl App {
                         self.apply_decoded(path, decoded, mime, generation);
                     }
                     Err(error) => {
-                        eprintln!("kina: decode {}: {error}", path.display());
-                        self.on_decode_failed(
-                            &path,
-                            &error::message(&error, "Could not open the image."),
-                            arrival,
-                        );
+                        self.image_decode_failed(&path, &error, arrival);
                     }
                 }
             }
@@ -1884,6 +1949,7 @@ impl App {
     /// decoded image, and bump the generation so async work already in
     /// flight knows it has been superseded.
     fn clear_media(&self) {
+        self.opening.take();
         self.cancel_svg_renders();
         self.fs_refresh_timer.cancel();
         self.sidecar_scans.borrow_mut().cancel_all();
@@ -2078,8 +2144,7 @@ impl App {
                             path.display(),
                             started.elapsed().as_secs_f64() * 1000.0
                         );
-                        app.cache.invalidate(&path);
-                        app.decodes.borrow_mut().invalidate(&path);
+                        app.invalidate_decode(&path);
                         if !app.shutting_down.get()
                             && app
                                 .operations
@@ -2286,8 +2351,7 @@ impl App {
                             u32::from(rotation) * 90,
                             started.elapsed().as_secs_f64() * 1000.0
                         );
-                        app.cache.invalidate(&path);
-                        app.decodes.borrow_mut().invalidate(&path);
+                        app.invalidate_decode(&path);
                         if !app.shutting_down.get() {
                             match outcome {
                                 fileops::SaveRotationOutcome::Saved => app.flash("Saved"),

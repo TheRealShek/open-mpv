@@ -262,7 +262,6 @@ pub(crate) fn is_supported(path: &Path) -> bool {
     matches_extension(extension, IMAGE_EXTENSIONS) || matches_extension(extension, VIDEO_EXTENSIONS)
 }
 
-#[cfg(test)]
 pub(crate) fn is_image(path: &Path) -> bool {
     has_extension(path, IMAGE_EXTENSIONS)
 }

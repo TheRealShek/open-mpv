@@ -2,8 +2,77 @@
 //! queue retains one running job and only the newest pending request, even
 //! when cancellation is stuck in I/O.
 
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::{App, DecodeTarget, Folder, MediaState, OpenOutcome, Opening, config, fileops, gio};
+
+impl App {
+    /// Resolve symlinks before either worker starts. A result may only cross
+    /// the folder boundary if the source stayed unchanged throughout the scan.
+    pub(super) async fn scan_open(
+        weak: &Weak<Self>,
+        job: ScanJob<PathBuf>,
+        sort: config::Sort,
+    ) -> std::thread::Result<(OpenOutcome, bool)> {
+        let cancelled = job.cancelled.clone();
+        let (candidate, scan) = gio::spawn_blocking(move || {
+            let path = job.request.canonicalize().unwrap_or(job.request);
+            let before = config::is_image(&path)
+                .then(|| path.symlink_metadata().ok())
+                .flatten()
+                .filter(|metadata| metadata.is_file());
+            let candidate = before.as_ref().map(|_| path.clone());
+
+            // Start scanning without waiting for GTK to finish its first allocation.
+            let scan = gio::spawn_blocking(move || {
+                let outcome = Folder::scan_target(path, sort, &job.cancelled);
+                let unchanged = match (&outcome, before) {
+                    (OpenOutcome::File { path, .. }, Some(before)) => path
+                        .symlink_metadata()
+                        .is_ok_and(|after| fileops::same_source_version(&before, &after)),
+                    _ => false,
+                };
+                (outcome, unchanged)
+            });
+            (candidate, scan)
+        })
+        .await?;
+
+        if let Some(path) = candidate
+            && !cancelled.load(Ordering::Relaxed)
+            && let Some(app) = weak.upgrade()
+        {
+            app.begin_open_decode(&path);
+        }
+        scan.await
+    }
+
+    pub(super) fn begin_open_decode(self: &Rc<Self>, path: &Path) {
+        // Keep an existing loading destination functional until the scan commits.
+        if self.cache.contains(path) || matches!(*self.media.borrow(), MediaState::Loading { .. }) {
+            return;
+        }
+
+        self.opening.replace(Some(Opening {
+            path: path.to_owned(),
+            result: None,
+        }));
+        let mut decodes = self.decodes.borrow_mut();
+        decodes.cancel_all();
+        decodes.replace(Some((path.to_owned(), DecodeTarget::Opening)), []);
+        drop(decodes);
+        self.start_decodes();
+    }
+
+    pub(super) fn cancel_open_decode(&self) {
+        if self.opening.take().is_some() {
+            self.decodes.borrow_mut().cancel_all();
+        }
+    }
+}
 
 pub(super) struct ScanJob<T> {
     pub request: T,

@@ -769,7 +769,7 @@ impl AtomicReplacement {
 }
 
 /// Ignore atime: reading the image can update it without changing the source.
-fn same_source_version(before: &Metadata, after: &Metadata) -> bool {
+pub(crate) fn same_source_version(before: &Metadata, after: &Metadata) -> bool {
     before.dev() == after.dev()
         && before.ino() == after.ino()
         && before.len() == after.len()

@@ -105,6 +105,7 @@ TESTS=(
   window::decode_tests::external_image_edits_refresh_current_and_cached_contents
   window::decode_tests::external_moves_retain_one_static_image_and_disable_source_actions
   window::decode_tests::failed_video_trash_recovers_controls_without_touching_newer_media
+  window::decode_tests::file_open_holds_early_frames_until_selection_and_discards_invalidations
   window::decode_tests::folder_cleanup_rejects_late_decodes_and_preserves_operations
   window::decode_tests::folder_replacement_releases_cached_images
   window::decode_tests::pending_rename_survives_deletion_and_a_second_rename

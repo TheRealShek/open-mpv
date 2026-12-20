@@ -104,7 +104,7 @@ fn large_folder_open_stays_responsive_and_latest_request_wins() {
     let decode_gate = gio::Cancellable::new();
     loader::SLOW_TEST.with(|paths| *paths.borrow_mut() = Some((Vec::new(), decode_gate.clone())));
     let context = glib::MainContext::default();
-    app.open_path(large.path());
+    app.open_path(&large.path().join("00000.png"));
     context.block_on(async {
         let start = std::time::Instant::now();
         let mut last = start;
@@ -123,6 +123,13 @@ fn large_folder_open_stays_responsive_and_latest_request_wins() {
             start.elapsed()
         );
         assert!(ticks > 1);
+        let first = large.path().join("00000.png");
+        loader::SLOW_TEST.with(|state| {
+            let state = state.borrow();
+            let paths = &state.as_ref().unwrap().0;
+            assert_eq!(paths.first(), Some(&first));
+            assert_eq!(paths.iter().filter(|path| **path == first).count(), 1);
+        });
         app.open_path(large.path());
         for _ in 0..100 {
             app.open_path(latest.path());
@@ -137,6 +144,44 @@ fn large_folder_open_stays_responsive_and_latest_request_wins() {
         decode_gate.cancel();
         glib::timeout_future(Duration::from_millis(100)).await;
     });
+}
+
+#[test]
+#[ignore = "requires a Wayland session"]
+fn file_open_holds_early_frames_until_selection_and_discards_invalidations() {
+    let app = edit_test_app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    write_test_image(&path, 3);
+    let context = glib::MainContext::default();
+
+    for invalidate in [true, false] {
+        app.begin_open_decode(&path);
+        context.block_on(async {
+            let start = std::time::Instant::now();
+            while app.opening.borrow().as_ref().unwrap().result.is_none() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                glib::timeout_future(Duration::from_millis(5)).await;
+            }
+        });
+        assert!(matches!(*app.media.borrow(), MediaState::Empty));
+        assert!(!app.cache.contains(&path));
+
+        if invalidate {
+            app.invalidate_decode(&path);
+            assert!(app.opening.borrow().as_ref().unwrap().result.is_none());
+            app.cancel_open_decode();
+            write_test_image(&path, 7);
+        }
+    }
+
+    app.apply_open_outcome(OpenOutcome::File {
+        path: path.clone(),
+        folder: Folder::scan(dir.path(), app.cfg.sort).unwrap(),
+    });
+    assert_eq!(app.view.texture_size(), Some((7, 1)));
+    assert!(app.cache.contains(&path));
+    app.shutdown();
 }
 
 fn edit_test_app() -> Rc<App> {
@@ -262,7 +307,12 @@ fn content_events_reject_late_successes_and_coalesce_refresh() {
     // Deliver a successful old decode through the production completion handler
     // after invalidation, for both foreground and speculative work.
     for foreground in [true, false] {
-        let demand = foreground.then(|| (path.clone(), (destination.generation, Arrival::Direct)));
+        let demand = foreground.then(|| {
+            (
+                path.clone(),
+                DecodeTarget::Selected(destination.generation, Arrival::Direct),
+            )
+        });
         let neighbors = (!foreground).then(|| path.clone());
         app.decodes.borrow_mut().replace(demand, neighbors);
         let job = app.decodes.borrow_mut().start().unwrap();
@@ -502,7 +552,12 @@ fn folder_cleanup_rejects_late_decodes_and_preserves_operations() {
         app.install_folder(Folder::scan(old.path(), app.cfg.sort).unwrap());
         let destination = app.navigation.borrow_mut().select(0).unwrap();
         app.decodes.borrow_mut().replace(
-            foreground.then(|| (path.clone(), (destination.generation, Arrival::Direct))),
+            foreground.then(|| {
+                (
+                    path.clone(),
+                    DecodeTarget::Selected(destination.generation, Arrival::Direct),
+                )
+            }),
             (!foreground).then(|| path.clone()),
         );
         let job = app.decodes.borrow_mut().start().unwrap();
@@ -893,7 +948,10 @@ fn deliberate_open_presents_once_before_delayed_results() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("image.png");
     write_test_image(&path, 3);
-    app.open_path(&path);
+    let alias_dir = tempfile::tempdir().unwrap();
+    let alias = alias_dir.path().join("alias.jpg");
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    app.open_path(&alias);
     assert!(app.win.get_visible());
     app.win.set_visible(false);
     glib::MainContext::default().block_on(async {

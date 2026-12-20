@@ -215,8 +215,7 @@ impl App {
         if !config::is_supported(path) || config::is_video(path) {
             return false;
         }
-        self.cache.invalidate(path);
-        self.decodes.borrow_mut().invalidate(path);
+        self.invalidate_decode(path);
         let index = {
             let mut navigation = self.navigation.borrow_mut();
             if navigation.current_path() != Some(path) {
@@ -369,8 +368,7 @@ impl App {
             (before, presentation, source_removed)
         };
         for path in invalidated {
-            self.cache.invalidate(&path);
-            self.decodes.borrow_mut().invalidate(&path);
+            self.invalidate_decode(&path);
         }
         let current_changed = !matches!(presentation, FsPresentation::Unchanged);
         crate::applog!(

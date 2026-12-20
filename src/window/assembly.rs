@@ -217,6 +217,7 @@ impl App {
             animation_btn,
             cache: loader::Cache::new(16, cache_budget_bytes(config.cache_budget_mb)),
             decodes: RefCell::new(loader::Scheduler::default()),
+            opening: RefCell::new(None),
             editable_mimes: RefCell::new(None),
             player: RefCell::new(None),
             operations: RefCell::new(OperationCoordinator::default()),

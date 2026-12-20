@@ -179,17 +179,10 @@ impl Folder {
     }
 
     /// Scan a target path that could be a folder or a media file.
-    pub(crate) fn scan_target(
-        requested: &Path,
-        sort: Sort,
-        cancelled: &AtomicBool,
-    ) -> TargetOutcome {
+    pub(crate) fn scan_target(path: PathBuf, sort: Sort, cancelled: &AtomicBool) -> TargetOutcome {
         if cancelled.load(AtomicOrdering::Relaxed) {
             return TargetOutcome::Cancelled;
         }
-        let path = requested
-            .canonicalize()
-            .unwrap_or_else(|_| requested.to_path_buf());
         if path.is_dir() {
             match Self::scan_cancellable(&path, sort, cancelled) {
                 Ok(folder) => TargetOutcome::Folder { dir: path, folder },
@@ -712,14 +705,14 @@ mod tests {
         File::create(&file).unwrap();
 
         let cancelled = AtomicBool::new(true);
-        let res_cancel = Folder::scan_target(&dir, by_name(), &cancelled);
+        let res_cancel = Folder::scan_target(dir.clone(), by_name(), &cancelled);
         assert!(matches!(res_cancel, TargetOutcome::Cancelled));
 
         let not_cancelled = AtomicBool::new(false);
-        let res_dir = Folder::scan_target(&dir, by_name(), &not_cancelled);
+        let res_dir = Folder::scan_target(dir.clone(), by_name(), &not_cancelled);
         assert!(matches!(res_dir, TargetOutcome::Folder { ref folder, .. } if folder.len() == 1));
 
-        let res_file = Folder::scan_target(&file, by_name(), &not_cancelled);
+        let res_file = Folder::scan_target(file, by_name(), &not_cancelled);
         assert!(matches!(res_file, TargetOutcome::File { ref folder, .. } if folder.len() == 1));
 
         std::fs::remove_dir_all(&dir).unwrap();
