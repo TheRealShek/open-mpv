@@ -1865,33 +1865,22 @@ impl App {
         foreground: Option<(PathBuf, DecodeTarget)>,
     ) {
         self.cancel_open_decode();
-        let neighbors: Vec<PathBuf> = {
-            let navigation = self.navigation.borrow();
-            let mut indices = [index.checked_sub(1), Some(index + 1)];
-            if matches!(
-                arrival,
-                Arrival::Step {
-                    direction: Direction::Next,
-                    ..
-                }
-            ) {
-                indices.reverse();
-            }
-            indices
-                .into_iter()
-                .flatten()
-                .filter_map(|neighbor_index| navigation.get(neighbor_index))
-                // Videos are streamed, never pre-decoded (FR-10.2).
-                .filter(|path| !config::is_video(path))
-                .map(Path::to_path_buf)
-                .collect()
+        let navigation = self.navigation.borrow();
+        let neighbors = if self.cfg.cache_budget_mb == 0 {
+            [None, None]
+        } else {
+            prefetch_paths(&navigation, index, arrival, self.cfg.wrap)
         };
+        self.cache.prefer(neighbors[0]);
         self.decodes.borrow_mut().replace(
             foreground,
             neighbors
                 .into_iter()
-                .filter(|path| !self.cache.contains(path)),
+                .flatten()
+                .filter(|path| !self.cache.contains(path) && self.cache.neighbor_budget(path) > 0)
+                .map(Path::to_owned),
         );
+        drop(navigation);
         self.start_decodes();
     }
 
@@ -1902,15 +1891,31 @@ impl App {
             };
             let weak = Rc::downgrade(self);
             glib::spawn_future_local(async move {
-                let result = loader::decode(&job.path, &job.cancellable, |nominal| {
-                    let zoom = weak
-                        .upgrade()
-                        .map_or(1.0, |app| app.view.initial_image_zoom(nominal));
-                    svg_render_size(nominal, zoom)
-                })
+                let result = loader::decode(
+                    &job.path,
+                    &job.cancellable,
+                    |nominal| {
+                        let zoom = weak
+                            .upgrade()
+                            .map_or(1.0, |app| app.view.initial_image_zoom(nominal));
+                        svg_render_size(nominal, zoom)
+                    },
+                    || {
+                        let app = weak.upgrade()?;
+                        app.decodes
+                            .borrow()
+                            .is_neighbor(&job.path)
+                            .then(|| app.cache.neighbor_budget(&job.path))
+                    },
+                )
                 .await;
                 let Some(app) = weak.upgrade() else { return };
-                app.on_decode_completed(job.path, result);
+                if let Some(result) = result.transpose() {
+                    app.on_decode_completed(job.path, result);
+                } else {
+                    app.decodes.borrow_mut().finish(&job.path);
+                    app.start_decodes();
+                }
             });
         }
     }
@@ -2977,6 +2982,48 @@ impl App {
 }
 
 // ----- helpers ----------------------------------------------------------
+
+/// Direct opens cover both directions. A step predicts two images along
+/// the path of travel, falling back to the other side at a boundary or video.
+fn prefetch_paths(
+    navigation: &Navigation,
+    index: usize,
+    arrival: Arrival,
+    wrap: bool,
+) -> [Option<&Path>; 2] {
+    let image = |candidate: Option<usize>| {
+        candidate
+            .filter(|&i| i != index)
+            .and_then(|i| navigation.get(i))
+            .filter(|path| !config::is_video(path))
+    };
+    let previous = navigation.prev_from(index, wrap);
+    let next = navigation.next_from(index, wrap);
+    let (ahead, behind, second) = match arrival {
+        Arrival::Step {
+            direction: Direction::Next,
+            ..
+        } => (
+            next,
+            previous,
+            next.and_then(|i| navigation.next_from(i, wrap)),
+        ),
+        Arrival::Step {
+            direction: Direction::Previous,
+            ..
+        } => (
+            previous,
+            next,
+            previous.and_then(|i| navigation.prev_from(i, wrap)),
+        ),
+        Arrival::Direct | Arrival::Refresh => (previous, next, None),
+    };
+
+    match image(ahead) {
+        Some(first) => [Some(first), image(second).or_else(|| image(behind))],
+        None => [image(behind), None],
+    }
+}
 
 fn cache_budget_bytes(mebibytes: u32) -> usize {
     usize::try_from(mebibytes)
@@ -4253,6 +4300,31 @@ mod tests {
         assert_eq!(navigation.next(false), None);
         assert_eq!(navigation.prev(true), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn steps_predict_two_images_and_respect_video_and_wrap_boundaries() {
+        let (dir, navigation) =
+            navigation_of("predict", &["a.jpg", "b.jpg", "c.jpg", "d.webm", "e.png"]);
+        let predict = |index, direction, wrap| {
+            let step = Arrival::Step {
+                direction,
+                budget: SKIP_BUDGET,
+            };
+            super::prefetch_paths(&navigation, index, step, wrap)
+        };
+        let at = |index| navigation.get(index);
+
+        assert_eq!(predict(0, Direction::Next, false), [at(1), at(2)]);
+        assert_eq!(predict(2, Direction::Previous, false), [at(1), at(0)]);
+        assert_eq!(predict(2, Direction::Next, false), [at(1), None]);
+        assert_eq!(predict(4, Direction::Next, true), [at(0), at(1)]);
+        assert_eq!(predict(0, Direction::Previous, true), [at(4), at(1)]);
+        assert_eq!(
+            super::prefetch_paths(&navigation, 1, Arrival::Direct, false),
+            [at(0), at(2)]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

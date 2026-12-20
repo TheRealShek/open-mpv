@@ -143,6 +143,12 @@ impl<T> Scheduler<T> {
         Some(job)
     }
 
+    pub(crate) fn is_neighbor(&self, path: &Path) -> bool {
+        self.active.iter().any(|active| {
+            active.job.path == path && matches!(active.interest, Some(Interest::Neighbor))
+        })
+    }
+
     /// Only the latest interest receives the result. Obsolete successes and
     /// cancellation errors are discarded, including after file invalidation.
     pub(crate) fn finish(&mut self, path: &Path) -> Option<Interest<T>> {
@@ -242,6 +248,7 @@ mod tests {
         select(&mut scheduler, "b", 2, &["a", "b"]);
         select(&mut scheduler, "b", 3, &["a"]);
         assert!(!b.cancellable.is_cancelled());
+        assert!(!scheduler.is_neighbor(&b.path));
         assert!(scheduler.start().is_none());
         // Completion routing is identical for success and decode failure.
         assert!(matches!(

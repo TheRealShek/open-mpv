@@ -46,6 +46,38 @@ fn rapid_navigation_bounds_slow_decodes() {
     );
 }
 
+#[test]
+#[ignore = "requires a Wayland session"]
+fn prefetch_budget_never_blocks_a_foreground_decode() {
+    let app = edit_test_app_with_budget(0);
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("a.png");
+    let second = dir.path().join("b.png");
+    write_test_image(&first, 12);
+    write_test_image(&second, 20);
+    app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
+
+    let gate = gio::Cancellable::new();
+    gate.cancel();
+    loader::SLOW_TEST.with(|state| *state.borrow_mut() = Some((Vec::new(), gate)));
+    app.show_index(0, Arrival::Direct);
+    glib::MainContext::default().block_on(async {
+        wait_for_image(&app, &first, 12).await;
+        let (started, _) = loader::SLOW_TEST.with(|state| state.take().unwrap());
+        assert_eq!(started, [first]);
+
+        let cancel = gio::Cancellable::new();
+        let result = loader::decode(&second, &cancel, |_| unreachable!(), || Some(10))
+            .await
+            .unwrap();
+        assert!(result.is_none());
+
+        app.navigate(Direction::Next);
+        wait_for_image(&app, &second, 20).await;
+    });
+    app.shutdown();
+}
+
 /// Run separately from other GTK tests. Fixture generation and /proc sampling
 /// are external so this exercises the actual Viewer without test decode gates.
 #[test]
@@ -1267,9 +1299,13 @@ fn svg_zoom_requests_are_bounded_and_superseded_results_never_display() {
     let cancel = gio::Cancellable::new();
     app.view.allocate(16, 8, -1, None);
     let (decoded, mime) = context
-        .block_on(loader::decode(&path, &cancel, |nominal| {
-            svg_render_size(nominal, app.view.initial_image_zoom(nominal))
-        }))
+        .block_on(loader::decode(
+            &path,
+            &cancel,
+            |nominal| svg_render_size(nominal, app.view.initial_image_zoom(nominal)),
+            || None,
+        ))
+        .unwrap()
         .unwrap();
     assert!(matches!(
         &*decoded,
