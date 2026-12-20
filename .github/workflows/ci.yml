@@ -133,7 +133,8 @@ jobs:
         id: toolchain
         run: |
           test "$(rpm -E %fedora)" = 44
-          rpm -qa | sort | sha256sum | cut -d ' ' -f1 | sed 's/^/key=/' >> "$GITHUB_OUTPUT"
+          packages=$(rpm -qa '*-devel' 'rust*' 'cargo*' clippy 'gcc*' 'binutils*' 'pkgconf*' 'glibc*')
+          echo "$packages" | sort | sha256sum | cut -d ' ' -f1 | sed 's/^/key=/' >> "$GITHUB_OUTPUT"
 
       - name: Reuse Cargo dependencies
         continue-on-error: true
