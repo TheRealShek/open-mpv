@@ -19,8 +19,14 @@ fn rapid_navigation_bounds_slow_decodes() {
     let gate = gio::Cancellable::new();
     loader::SLOW_TEST.with(|paths| *paths.borrow_mut() = Some((Vec::new(), gate.clone())));
     app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
-    for i in 0..10 {
-        app.show_index(i, Arrival::Direct);
+    for i in 1..11 {
+        app.show_index(
+            i,
+            Arrival::Step {
+                direction: Direction::Next,
+                budget: SKIP_BUDGET,
+            },
+        );
         let context = glib::MainContext::default();
         for _ in 0..100 {
             if !context.pending() {
@@ -34,7 +40,42 @@ fn rapid_navigation_bounds_slow_decodes() {
     loader::SLOW_TEST.with(|paths| paths.borrow_mut().take());
     gate.cancel();
     glib::MainContext::default().block_on(glib::timeout_future(Duration::from_millis(100)));
-    assert_eq!(paths.len(), 2, "slow decodes: {paths:?}");
+    assert_eq!(
+        paths,
+        [dir.path().join("01.png"), dir.path().join("02.png")]
+    );
+}
+
+#[test]
+#[ignore = "requires a Wayland session"]
+fn prefetch_budget_never_blocks_a_foreground_decode() {
+    let app = edit_test_app_with_budget(0);
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("a.png");
+    let second = dir.path().join("b.png");
+    write_test_image(&first, 12);
+    write_test_image(&second, 20);
+    app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
+
+    let gate = gio::Cancellable::new();
+    gate.cancel();
+    loader::SLOW_TEST.with(|state| *state.borrow_mut() = Some((Vec::new(), gate)));
+    app.show_index(0, Arrival::Direct);
+    glib::MainContext::default().block_on(async {
+        wait_for_image(&app, &first, 12).await;
+        let (started, _) = loader::SLOW_TEST.with(|state| state.take().unwrap());
+        assert_eq!(started, [first]);
+
+        let cancel = gio::Cancellable::new();
+        let result = loader::decode(&second, &cancel, |_| unreachable!(), || Some(10))
+            .await
+            .unwrap();
+        assert!(result.is_none());
+
+        app.navigate(Direction::Next);
+        wait_for_image(&app, &second, 20).await;
+    });
+    app.shutdown();
 }
 
 /// Run separately from other GTK tests. Fixture generation and /proc sampling
@@ -95,7 +136,7 @@ fn large_folder_open_stays_responsive_and_latest_request_wins() {
     let decode_gate = gio::Cancellable::new();
     loader::SLOW_TEST.with(|paths| *paths.borrow_mut() = Some((Vec::new(), decode_gate.clone())));
     let context = glib::MainContext::default();
-    app.open_path(large.path());
+    app.open_path(&large.path().join("00000.png"));
     context.block_on(async {
         let start = std::time::Instant::now();
         let mut last = start;
@@ -114,6 +155,13 @@ fn large_folder_open_stays_responsive_and_latest_request_wins() {
             start.elapsed()
         );
         assert!(ticks > 1);
+        let first = large.path().join("00000.png");
+        loader::SLOW_TEST.with(|state| {
+            let state = state.borrow();
+            let paths = &state.as_ref().unwrap().0;
+            assert_eq!(paths.first(), Some(&first));
+            assert_eq!(paths.iter().filter(|path| **path == first).count(), 1);
+        });
         app.open_path(large.path());
         for _ in 0..100 {
             app.open_path(latest.path());
@@ -128,6 +176,60 @@ fn large_folder_open_stays_responsive_and_latest_request_wins() {
         decode_gate.cancel();
         glib::timeout_future(Duration::from_millis(100)).await;
     });
+}
+
+#[test]
+#[ignore = "requires a Wayland session"]
+fn file_open_holds_early_frames_until_selection_and_discards_invalidations() {
+    let app = edit_test_app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    write_test_image(&path, 3);
+    let context = glib::MainContext::default();
+
+    let finish_early = |path: &Path| {
+        app.begin_open_decode(path);
+        context.block_on(async {
+            let start = std::time::Instant::now();
+            while app.opening.borrow().as_ref().unwrap().result.is_none() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                glib::timeout_future(Duration::from_millis(5)).await;
+            }
+        });
+    };
+    for invalidate in [true, false] {
+        finish_early(&path);
+        assert!(matches!(*app.media.borrow(), MediaState::Empty));
+        assert!(!app.cache.contains(&path));
+
+        if invalidate {
+            app.invalidate_decode(&path);
+            assert!(app.opening.borrow().as_ref().unwrap().result.is_none());
+            app.cancel_open_decode();
+            write_test_image(&path, 7);
+        }
+    }
+
+    app.apply_open_outcome(OpenOutcome::File {
+        path: path.clone(),
+        folder: Folder::scan(dir.path(), app.cfg.sort).unwrap(),
+    });
+    assert_eq!(app.view.texture_size(), Some((7, 1)));
+    assert!(app.cache.contains(&path));
+
+    let other = tempfile::tempdir().unwrap();
+    let broken = other.path().join("broken.png");
+    std::fs::write(&broken, []).unwrap();
+    write_test_image(&other.path().join("a.png"), 5);
+    finish_early(&broken);
+    app.apply_open_outcome(OpenOutcome::File {
+        path: broken.clone(),
+        folder: Folder::scan(other.path(), app.cfg.sort).unwrap(),
+    });
+    assert!(matches!(&*app.media.borrow(), MediaState::Error(path) if path == &broken));
+    assert_eq!(app.name_label.text(), "broken.png");
+    assert_eq!(app.pos_label.text(), position_text(1, 2));
+    app.shutdown();
 }
 
 fn edit_test_app() -> Rc<App> {
@@ -253,7 +355,12 @@ fn content_events_reject_late_successes_and_coalesce_refresh() {
     // Deliver a successful old decode through the production completion handler
     // after invalidation, for both foreground and speculative work.
     for foreground in [true, false] {
-        let demand = foreground.then(|| (path.clone(), (destination.generation, Arrival::Direct)));
+        let demand = foreground.then(|| {
+            (
+                path.clone(),
+                DecodeTarget::Selected(destination.generation, Arrival::Direct),
+            )
+        });
         let neighbors = (!foreground).then(|| path.clone());
         app.decodes.borrow_mut().replace(demand, neighbors);
         let job = app.decodes.borrow_mut().start().unwrap();
@@ -493,7 +600,12 @@ fn folder_cleanup_rejects_late_decodes_and_preserves_operations() {
         app.install_folder(Folder::scan(old.path(), app.cfg.sort).unwrap());
         let destination = app.navigation.borrow_mut().select(0).unwrap();
         app.decodes.borrow_mut().replace(
-            foreground.then(|| (path.clone(), (destination.generation, Arrival::Direct))),
+            foreground.then(|| {
+                (
+                    path.clone(),
+                    DecodeTarget::Selected(destination.generation, Arrival::Direct),
+                )
+            }),
             (!foreground).then(|| path.clone()),
         );
         let job = app.decodes.borrow_mut().start().unwrap();
@@ -606,6 +718,8 @@ fn cached_navigation_presentation_latency() {
     );
     app.install_folder(Folder::scan(&directory, app.cfg.sort).unwrap());
     assert_eq!(app.navigation.borrow().len(), 3);
+    assert!(app.editable_mimes.borrow().is_none());
+    app.present_default();
     let paths: Vec<_> = (0..3)
         .map(|i| app.navigation.borrow().get(i).unwrap().to_path_buf())
         .collect();
@@ -620,6 +734,15 @@ fn cached_navigation_presentation_latency() {
             glib::timeout_future(Duration::from_millis(5)).await;
         }
         glib::timeout_future(Duration::from_millis(250)).await;
+        assert!(app.editable_mimes.borrow().is_some());
+        let changes = Rc::new(Cell::new(0));
+        for widget in [
+            app.status_area.upcast_ref::<gtk::Widget>(),
+            app.control_bar.upcast_ref(),
+        ] {
+            let changes = changes.clone();
+            widget.connect_visible_notify(move |_| changes.set(changes.get() + 1));
+        }
         let clock = app.win.frame_clock().unwrap();
         let mut latencies = Vec::new();
         for i in 0..20 {
@@ -636,6 +759,11 @@ fn cached_navigation_presentation_latency() {
             } else {
                 Action::Previous
             });
+            assert_eq!(
+                changes.get(),
+                0,
+                "cache hits keep status and controls stable"
+            );
             let expected = if i % 2 == 0 { &paths[2] } else { &paths[1] };
             assert_eq!(
                 app.navigation.borrow().current_path(),
@@ -868,7 +996,10 @@ fn deliberate_open_presents_once_before_delayed_results() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("image.png");
     write_test_image(&path, 3);
-    app.open_path(&path);
+    let alias_dir = tempfile::tempdir().unwrap();
+    let alias = alias_dir.path().join("alias.jpg");
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    app.open_path(&alias);
     assert!(app.win.get_visible());
     app.win.set_visible(false);
     glib::MainContext::default().block_on(async {
@@ -1166,7 +1297,23 @@ fn svg_zoom_requests_are_bounded_and_superseded_results_never_display() {
     write_test_image(&dir.path().join("b.png"), 7);
     let context = glib::MainContext::default();
     let cancel = gio::Cancellable::new();
-    let (decoded, mime) = context.block_on(loader::decode(&path, &cancel)).unwrap();
+    app.view.allocate(16, 8, -1, None);
+    let (decoded, mime) = context
+        .block_on(loader::decode(
+            &path,
+            &cancel,
+            |nominal| svg_render_size(nominal, app.view.initial_image_zoom(nominal)),
+            || None,
+        ))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        &*decoded,
+        Decoded::Svg {
+            nominal: (32.0, 16.0),
+            ..
+        }
+    ));
     app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
     let destination = app.navigation.borrow_mut().select(0).unwrap();
     app.apply_decoded(path.clone(), decoded.clone(), mime, destination.generation);
@@ -1182,7 +1329,9 @@ fn svg_zoom_requests_are_bounded_and_superseded_results_never_display() {
             gate: gate.clone(),
         })
     });
-    app.view.allocate(16, 8, -1, None);
+    settle();
+    assert_eq!(app.view.texture_size(), Some((16, 8)));
+    assert!(SVG_TEST.with(|state| state.borrow().as_ref().unwrap().requests.is_empty()));
     app.view.zoom_fit();
     app.view.allocate(8, 4, -1, None);
     settle();
@@ -1502,14 +1651,23 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
     *app.media.borrow_mut() = MediaState::Video(PathBuf::from("test.webm"));
     app.update_control_mode();
     assert!(app.seek_bar.grab_focus());
+    assert!(app.help.get().is_none());
     app.dispatch_action(Action::Help);
-    assert!(app.focus_is_inside(&app.help_scroll));
+    let help_scroll = app.help_scroll();
+    let help_label = help_scroll
+        .child()
+        .unwrap()
+        .first_child()
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert!(app.focus_is_inside(help_scroll));
     app.dispatch_action(Action::Escape);
     assert!(
         app.focus_is_inside(&app.view),
         "an unmapped previous control is unavailable"
     );
-    assert!(!app.help_scroll.get_visible());
+    assert!(!help_scroll.get_visible());
     assert!(app.seek_bar.grab_focus());
     *app.media.borrow_mut() = MediaState::Loading {
         path: PathBuf::from("test.png"),
@@ -1528,16 +1686,16 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
     assert_eq!(help_accels.len(), 1);
     let (key, mods) = gtk::accelerator_parse(&help_accels[0]).unwrap();
     let configured_label = gtk::accelerator_get_label(key, mods);
-    assert!(app.help_label.text().contains(configured_label.as_str()));
+    assert!(help_label.text().contains(configured_label.as_str()));
     let seek_accels = gtk_app.accels_for_action(&Action::SeekForward.detailed_name());
     assert_eq!(seek_accels.len(), 3, "custom keys extend existing bindings");
 
     app.dispatch_action(Action::Help);
     let overlay = app.win.child().unwrap();
     overlay.allocate(320, 240, -1, None);
-    assert!(app.help_scroll.width() <= 296);
-    assert!(app.help_scroll.height() <= 216);
-    let adjustment = app.help_scroll.vadjustment();
+    assert!(help_scroll.width() <= 296);
+    assert!(help_scroll.height() <= 216);
+    let adjustment = help_scroll.vadjustment();
     assert!(
         adjustment.upper() > adjustment.page_size(),
         "short windows must scroll"
@@ -1563,10 +1721,10 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
     );
     let attributes = gtk::pango::AttrList::new();
     attributes.insert(gtk::pango::AttrFloat::new_scale(2.0));
-    app.help_label.set_attributes(Some(&attributes));
+    help_label.set_attributes(Some(&attributes));
     overlay.allocate(280, 180, -1, None);
-    assert!(app.help_scroll.width() <= 256);
-    assert!(app.help_scroll.height() <= 156);
+    assert!(help_scroll.width() <= 256);
+    assert!(help_scroll.height() <= 156);
     assert!(adjustment.upper() > adjustment.page_size());
     app.set_help_visible(false);
     assert!(app.focus_is_inside(&app.view));
@@ -1595,6 +1753,16 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
         };
         assert!(error.is_none(), "{error:?}");
     };
+    let updates = Rc::new(Cell::new(0));
+    let observed = updates.clone();
+    app.time_label
+        .connect_label_notify(move |_| observed.set(observed.get() + 1));
+    for position in [5.0, 5.1, 5.49, 5.5] {
+        app.update_time_label(position, 125.0);
+    }
+    assert_eq!(updates.get(), 2);
+    assert_eq!(app.time_label.text(), "0:06 / 2:05");
+
     app.seek_bar.set_value(0.5);
     app.update_seek_value_text(125.0);
     assert_value_text("1:03 of 2:05");

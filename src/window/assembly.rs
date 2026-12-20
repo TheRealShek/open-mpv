@@ -157,11 +157,6 @@ impl App {
         let (markup_controls, markup_box_btn, markup_arrow_btn) = build_markup_controls();
         bar.append(&markup_controls);
 
-        // Right-click also offers the photo commands from the hidden toolbar.
-        // It is parented to the view so its pointing rectangle uses the
-        // secondary-click coordinates directly.
-        let context_menu = gtk::PopoverMenu::from_model(Some(&context_model));
-        context_menu.set_parent(&view);
         bar.set_visible(false);
         overlay.add_overlay(&bar);
 
@@ -176,32 +171,6 @@ impl App {
 
         let (toast_revealer, toast_label, toast_undo) = build_toast();
         overlay.add_overlay(&toast_revealer);
-
-        // Keybinding cheat sheet (NFR-5.2).
-        let help_label = gtk::Label::new(None);
-        help_label.set_wrap(true);
-        help_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-        help_label.set_max_width_chars(74);
-        let help_scroll = gtk::ScrolledWindow::builder()
-            .child(&help_label)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vscrollbar_policy(gtk::PolicyType::Automatic)
-            .propagate_natural_width(true)
-            .propagate_natural_height(true)
-            .max_content_width(760)
-            .max_content_height(600)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .margin_start(12)
-            .margin_end(12)
-            .margin_top(12)
-            .margin_bottom(12)
-            .visible(false)
-            .build();
-        help_scroll.add_css_class("help");
-        help_scroll.set_accessible_role(gtk::AccessibleRole::Group);
-        help_scroll.update_property(&[gtk::accessible::Property::Label("Keyboard shortcuts")]);
-        overlay.add_overlay(&help_scroll);
 
         win.set_child(Some(&overlay));
 
@@ -246,9 +215,10 @@ impl App {
             media: RefCell::new(MediaState::Empty),
             animation: RefCell::new(None),
             animation_btn,
-            cache: loader::Cache::new(3, cache_budget_bytes(config.cache_budget_mb)),
+            cache: loader::Cache::new(16, cache_budget_bytes(config.cache_budget_mb)),
             decodes: RefCell::new(loader::Scheduler::default()),
-            editable_mimes: RefCell::new(BTreeSet::new()),
+            opening: RefCell::new(None),
+            editable_mimes: RefCell::new(None),
             player: RefCell::new(None),
             operations: RefCell::new(OperationCoordinator::default()),
             presented: Cell::new(false),
@@ -270,6 +240,7 @@ impl App {
             mute_btn,
             speed_btn: speed_btn.clone(),
             speed_label,
+            displayed_rate: Cell::new(1.0),
             speed_action,
             subtitle_btn: subtitle_btn.clone(),
             markup_context_menu,
@@ -284,6 +255,8 @@ impl App {
             control_bar: bar.clone(),
             seek_bar,
             time_label,
+            clock_seconds: Cell::new(None),
+            seek_seconds: Cell::new(None),
             transport_tick: RefCell::new(None),
             scrubbing: Cell::new(false),
             pointer_on_chrome: Cell::new(false),
@@ -301,8 +274,8 @@ impl App {
             toast_label,
             toast_undo,
             toast_undo_id: Cell::new(None),
-            help_label,
-            help_scroll,
+            overlay,
+            help: OnceCell::new(),
             help_previous_focus: RefCell::new(None),
             forwarded_key_targets: RefCell::new(BTreeMap::new()),
             chrome: vec![
@@ -330,8 +303,7 @@ impl App {
 
         app.setup_actions(gtk_app);
         app.setup_controllers();
-        app.build_help(gtk_app);
-        app.connect_window_signals(&more_btn, &subtitle_btn, &speed_btn, &context_menu);
+        app.connect_window_signals(&more_btn, &subtitle_btn, &speed_btn, context_model);
 
         app
     }
@@ -341,7 +313,7 @@ impl App {
         more_btn: &gtk::MenuButton,
         subtitle_btn: &gtk::MenuButton,
         speed_btn: &gtk::MenuButton,
-        context_menu: &gtk::PopoverMenu,
+        context_model: gio::Menu,
     ) {
         let app = self;
         // Every close route eventually emits close-request, including the
@@ -395,22 +367,12 @@ impl App {
                 app.show_chrome();
             }
         ));
-        context_menu.connect_visible_notify(clone!(
-            #[strong(rename_to = app)]
-            app,
-            move |menu| {
-                app.menu_open.set(menu.is_visible());
-                app.show_chrome();
-            }
-        ));
-
+        let context_menu = OnceCell::new();
         let context_click = gtk::GestureClick::new();
         context_click.set_button(gdk::BUTTON_SECONDARY);
         context_click.connect_pressed(clone!(
             #[strong(rename_to = app)]
             app,
-            #[weak]
-            context_menu,
             move |gesture, _, x, y| {
                 let showing_media = matches!(
                     *app.media.borrow(),
@@ -420,6 +382,20 @@ impl App {
                     return;
                 }
                 gesture.set_state(gtk::EventSequenceState::Claimed);
+                let context_menu = context_menu.get_or_init(|| {
+                    let context_menu = gtk::PopoverMenu::from_model(Some(&context_model));
+                    context_menu.set_parent(&app.view);
+                    context_menu.connect_visible_notify(clone!(
+                        #[weak]
+                        app,
+                        move |menu| {
+                            app.menu_open.set(menu.is_visible());
+                            app.show_chrome();
+                        }
+                    ));
+
+                    context_menu
+                });
                 context_menu.set_pointing_to(Some(&gdk::Rectangle::new(
                     window_dimension(x, 0),
                     window_dimension(y, 0),
@@ -486,10 +462,7 @@ impl App {
             #[weak]
             app,
             move |_| {
-                let duration = app
-                    .with_video(Player::progress)
-                    .flatten()
-                    .map_or(0.0, |(_, dur)| dur);
+                let duration = app.with_video(Player::duration).flatten().unwrap_or(0.0);
                 app.update_seek_value_text(duration);
             }
         ));
@@ -522,17 +495,6 @@ impl App {
             }
         ));
         app.seek_bar.add_controller(press);
-
-        // Query which formats the sandboxed editors can rewrite.
-        glib::spawn_future_local(clone!(
-            #[strong]
-            app,
-            async move {
-                let mimes = fileops::editable_mime_types().await;
-                *app.editable_mimes.borrow_mut() = mimes;
-                app.update_save_enabled();
-            }
-        ));
 
         app.view.connect_interaction_changed(clone!(
             #[strong]
@@ -714,7 +676,44 @@ impl App {
         self.update_control_mode();
     }
 
-    fn build_help(&self, gtk_app: &gtk::Application) {
+    pub(super) fn help_scroll(&self) -> &gtk::ScrolledWindow {
+        self.help.get_or_init(|| {
+            // Keybinding cheat sheet (NFR-5.2).
+            let help_label = gtk::Label::new(None);
+            help_label.set_wrap(true);
+            help_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            help_label.set_max_width_chars(74);
+            let help_scroll = gtk::ScrolledWindow::builder()
+                .child(&help_label)
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vscrollbar_policy(gtk::PolicyType::Automatic)
+                .propagate_natural_width(true)
+                .propagate_natural_height(true)
+                .max_content_width(760)
+                .max_content_height(600)
+                .halign(gtk::Align::Center)
+                .valign(gtk::Align::Center)
+                .margin_start(12)
+                .margin_end(12)
+                .margin_top(12)
+                .margin_bottom(12)
+                .visible(false)
+                .build();
+            help_scroll.add_css_class("help");
+            help_scroll.set_accessible_role(gtk::AccessibleRole::Group);
+            help_scroll.update_property(&[gtk::accessible::Property::Label("Keyboard shortcuts")]);
+            self.overlay.add_overlay(&help_scroll);
+
+            let gtk_app = self
+                .win
+                .application()
+                .expect("Kina windows belong to an application");
+            help_label.set_markup(&Self::build_help(&gtk_app));
+            help_scroll
+        })
+    }
+
+    fn build_help(gtk_app: &gtk::Application) -> String {
         let mut rows: Vec<(String, &str)> = Vec::new();
         for (action, description) in Action::CONFIGURABLE {
             if description.is_empty() {
@@ -755,7 +754,7 @@ impl App {
         lines.push("Left-drag: pan (zoomed) · middle-drag: move window".to_string());
         lines.push("Middle-click: fit/actual size · double-click: fullscreen".to_string());
         lines.push("Drag an edge or corner: resize the window".to_string());
-        self.help_label.set_markup(&lines.join("\n"));
+        lines.join("\n")
     }
 
     /// Give native controls and help priority before adapting Viewer input.
@@ -770,7 +769,7 @@ impl App {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |controller, key, keycode, mods| {
-                if app.help_scroll.get_visible() {
+                if app.help_visible() {
                     return app.handle_help_key(key, mods);
                 }
                 if !matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab)
@@ -1572,6 +1571,12 @@ mod tests {
         let (more, context) = viewer_menu_models(&markup, &audio_context, &subtitle_context);
         let audio = gio::Menu::new();
         let subtitles = gio::Menu::new();
+        let changes = Rc::new(Cell::new(0));
+        for section in [&markup, &audio_context, &subtitle_context] {
+            let changes = changes.clone();
+            section.connect_items_changed(move |_, _, _, _| changes.set(changes.get() + 1));
+        }
+
         for (video, tracks, marking) in [
             (false, 0, true),
             (true, 1, false),
@@ -1582,6 +1587,12 @@ mod tests {
             rebuild_markup_context(&markup, marking);
             rebuild_audio_context(&audio_context, &audio, video, tracks);
             rebuild_subtitle_context(&subtitle_context, &subtitles, video);
+            let before = changes.get();
+            rebuild_markup_context(&markup, marking);
+            rebuild_audio_context(&audio_context, &audio, video, tracks);
+            rebuild_subtitle_context(&subtitle_context, &subtitles, video);
+            assert_eq!(changes.get(), before, "unchanged menu sections stay intact");
+
             for menu in [&more, &context] {
                 let rows = menu_rows(menu.upcast_ref());
                 assert_eq!(

@@ -12,6 +12,7 @@ use crate::config::{Sort, SortOrder, is_supported};
 
 #[derive(Debug, Clone)]
 struct Entry {
+    name: Box<str>,
     path: PathBuf,
     /// Only meaningful under `SortOrder::Date`; reading it costs a stat
     /// per file, so name sorting leaves it at the epoch rather than pay
@@ -155,6 +156,7 @@ impl Folder {
                 continue;
             }
             entries.push(Entry {
+                name: file_name.to_string_lossy().into(),
                 mtime: mtime_of(&dir_entry, sort),
                 path,
             });
@@ -176,18 +178,11 @@ impl Folder {
         Ok(folder)
     }
 
-    /// Scan a target path that could be a folder or a media file.
-    pub(crate) fn scan_target(
-        requested: &Path,
-        sort: Sort,
-        cancelled: &AtomicBool,
-    ) -> TargetOutcome {
+    /// Scan the path resolved by the opener so selection and decoding use the same target.
+    pub(crate) fn scan_target(path: PathBuf, sort: Sort, cancelled: &AtomicBool) -> TargetOutcome {
         if cancelled.load(AtomicOrdering::Relaxed) {
             return TargetOutcome::Cancelled;
         }
-        let path = requested
-            .canonicalize()
-            .unwrap_or_else(|_| requested.to_path_buf());
         if path.is_dir() {
             match Self::scan_cancellable(&path, sort, cancelled) {
                 Ok(folder) => TargetOutcome::Folder { dir: path, folder },
@@ -259,6 +254,7 @@ impl Folder {
             SortOrder::Name => SystemTime::UNIX_EPOCH,
         };
         let entry = Entry {
+            name: snapshot.path.file_name()?.to_string_lossy().into(),
             path: snapshot.path,
             mtime,
         };
@@ -513,12 +509,7 @@ fn folder_cmp(left: &Entry, right: &Entry, sort: Sort) -> Ordering {
 }
 
 fn folder_cmp_forward(left: &Entry, right: &Entry, order: SortOrder) -> Ordering {
-    let compare_names = || {
-        natural_cmp(
-            &left.path.file_name().unwrap_or_default().to_string_lossy(),
-            &right.path.file_name().unwrap_or_default().to_string_lossy(),
-        )
-    };
+    let compare_names = || natural_cmp(&left.name, &right.name);
     match order {
         SortOrder::Name => compare_names(),
         // Newest first (FR-3.2); name breaks ties for a stable order.
@@ -714,14 +705,14 @@ mod tests {
         File::create(&file).unwrap();
 
         let cancelled = AtomicBool::new(true);
-        let res_cancel = Folder::scan_target(&dir, by_name(), &cancelled);
+        let res_cancel = Folder::scan_target(dir.clone(), by_name(), &cancelled);
         assert!(matches!(res_cancel, TargetOutcome::Cancelled));
 
         let not_cancelled = AtomicBool::new(false);
-        let res_dir = Folder::scan_target(&dir, by_name(), &not_cancelled);
+        let res_dir = Folder::scan_target(dir.clone(), by_name(), &not_cancelled);
         assert!(matches!(res_dir, TargetOutcome::Folder { ref folder, .. } if folder.len() == 1));
 
-        let res_file = Folder::scan_target(&file, by_name(), &not_cancelled);
+        let res_file = Folder::scan_target(file, by_name(), &not_cancelled);
         assert!(matches!(res_file, TargetOutcome::File { ref folder, .. } if folder.len() == 1));
 
         std::fs::remove_dir_all(&dir).unwrap();

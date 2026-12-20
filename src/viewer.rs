@@ -634,7 +634,22 @@ impl ImageView {
         self.queue_draw();
     }
 
-    #[cfg(test)]
+    /// Use nominal size for actual-size mode or until the viewport is allocated.
+    pub(crate) fn initial_image_zoom(&self, nominal: (f64, f64)) -> f64 {
+        if self.state().default_fit_actual || self.width() <= 0 || self.height() <= 0 {
+            return 1.0;
+        }
+
+        effective_zoom(
+            &State::default(),
+            f64::from(self.width()),
+            f64::from(self.height()),
+            self.surface_scale(),
+            nominal.0,
+            nominal.1,
+        )
+    }
+
     pub(crate) fn texture_size(&self) -> Option<(i32, i32)> {
         self.state()
             .paintable

@@ -74,10 +74,14 @@ impl Decoded {
     }
 }
 
+/// Check the latest demand after loading metadata. A promoted neighbor must
+/// always get its full frame, regardless of the speculative byte budget.
 pub(crate) async fn decode(
     path: &Path,
     cancellable: &gio::Cancellable,
-) -> Result<(Rc<Decoded>, String), DecodeError> {
+    svg_size: impl FnOnce((f64, f64)) -> (u32, u32),
+    neighbor_budget: impl FnOnce() -> Option<usize>,
+) -> Result<Option<(Rc<Decoded>, String)>, DecodeError> {
     #[cfg(test)]
     if let Some(gate) = slow_test_gate(path) {
         use gio::prelude::CancellableExtManual;
@@ -92,10 +96,45 @@ pub(crate) async fn decode(
         .await
         .map_err(|source| DecodeError::Load(Box::new(source)))?;
     let mime = image.mime_type().to_string();
-    let frame = image
-        .next_frame()
-        .await
-        .map_err(|source| DecodeError::FirstFrame(Box::new(source)))?;
+    let is_svg = matches!(mime.as_str(), "image/svg+xml" | "image/svg+xml-compressed");
+    let details = image.details();
+    let dimensions = (details.width(), details.height());
+    let nominal = is_svg
+        .then_some(dimensions)
+        .filter(|&(width, height)| width > 0 && height > 0);
+    let target = nominal.map(|(width, height)| svg_size((f64::from(width), f64::from(height))));
+
+    if let Some(budget) = neighbor_budget() {
+        // Estimate ordinary RGB or SVG RGBA. Grayscale may need less, and
+        // high precision or padding more. Only the actual buffer is charged.
+        let (width, height) = target.unwrap_or(dimensions);
+        let pixels = u64::from(width) * u64::from(height);
+        let estimate = pixels.saturating_mul(if is_svg { 4 } else { 3 });
+        if budget == 0 || estimate > budget as u64 {
+            crate::applog!(
+                "prefetch: skipping {} ({width}x{height}, {budget} bytes available)",
+                path.display()
+            );
+            return Ok(None);
+        }
+    }
+
+    let frame = if let Some((width, height)) = target.filter(|_| target != nominal) {
+        match image
+            .specific_frame(glycin::FrameRequest::new().scale(width, height))
+            .await
+        {
+            Ok(frame) => Ok(frame),
+            Err(error) if !gio::prelude::CancellableExt::is_cancelled(cancellable) => {
+                eprintln!("kina: SVG scaling failed, trying nominal size: {error}");
+                image.next_frame().await
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        image.next_frame().await
+    }
+    .map_err(|source| DecodeError::FirstFrame(Box::new(source)))?;
     crate::applog!(
         "decode: {} {}x{} {} in {:.1} ms",
         path.display(),
@@ -105,11 +144,11 @@ pub(crate) async fn decode(
         started.elapsed().as_secs_f64() * 1000.0
     );
     let bytes = frame.buf_slice().len();
-    let is_svg = matches!(mime.as_str(), "image/svg+xml" | "image/svg+xml-compressed");
     let decoded = if is_svg {
+        let (width, height) = nominal.unwrap_or((frame.width(), frame.height()));
         Decoded::Svg {
             bytes,
-            nominal: (f64::from(frame.width()), f64::from(frame.height())),
+            nominal: (f64::from(width), f64::from(height)),
             first: frame.texture(),
             image,
         }
@@ -125,7 +164,7 @@ pub(crate) async fn decode(
             texture: frame.texture(),
         }
     };
-    Ok((Rc::new(decoded), mime))
+    Ok(Some((Rc::new(decoded), mime)))
 }
 
 /// Exact backing-buffer length supplied to GDK, including high-precision
@@ -154,6 +193,7 @@ pub(crate) struct Cache {
     /// budget, which therefore bounds only the *extra* memory spent on
     /// preloaded neighbors.
     pinned: RefCell<Option<PathBuf>>,
+    preferred: RefCell<Option<PathBuf>>,
 }
 
 struct Entry {
@@ -171,6 +211,7 @@ impl Cache {
             budget_bytes,
             entries: RefCell::new(VecDeque::new()),
             pinned: RefCell::new(None),
+            preferred: RefCell::new(None),
         }
     }
 
@@ -193,6 +234,25 @@ impl Cache {
         self.entries.borrow().iter().any(|entry| entry.path == path)
     }
 
+    /// Reserve the nearest prediction before spending space on a farther one.
+    pub(crate) fn prefer(&self, path: Option<&Path>) {
+        self.preferred.replace(path.map(Path::to_owned));
+    }
+
+    pub(crate) fn neighbor_budget(&self, path: &Path) -> usize {
+        let preferred = self.preferred.borrow();
+        let Some(near) = preferred.as_deref().filter(|near| *near != path) else {
+            return self.budget_bytes;
+        };
+        let reserved = self
+            .entries
+            .borrow()
+            .iter()
+            .find(|entry| entry.path == near)
+            .map_or(0, |entry| entry.bytes);
+        self.budget_bytes.saturating_sub(reserved)
+    }
+
     /// Insert a foreground result only after the caller validates its generation.
     pub(crate) fn put_foreground(&self, path: PathBuf, decoded: Rc<Decoded>, mime: String) {
         self.pin(&path);
@@ -202,6 +262,12 @@ impl Cache {
     /// Speculative results receive no exemption from the neighbor budget.
     pub(crate) fn put_neighbor(&self, path: PathBuf, decoded: Rc<Decoded>, mime: String) {
         let bytes = frame_bytes(&decoded);
+        if self.pinned.borrow().as_deref() != Some(&path)
+            && (self.budget_bytes == 0 || bytes > self.neighbor_budget(&path))
+        {
+            return;
+        }
+
         let mut entries = self.entries.borrow_mut();
         if let Some(index) = entries.iter().position(|entry| entry.path == path) {
             entries.remove(index);
@@ -218,6 +284,9 @@ impl Cache {
     fn evict(&self, entries: &mut VecDeque<Entry>) {
         let pinned = self.pinned.borrow();
         let is_pinned = |entry: &Entry| Some(entry.path.as_path()) == pinned.as_deref();
+        // An oversized foreground loses its exemption on navigation. Drop
+        // it before considering any of the smaller, older neighbors.
+        entries.retain(|entry| is_pinned(entry) || entry.bytes <= self.budget_bytes);
         loop {
             // Recompute after each eviction: subtracting from a saturated total
             // could undercount the remaining entries. Overflow is over-budget.
@@ -233,7 +302,12 @@ impl Cache {
             {
                 break;
             }
-            let Some(index) = entries.iter().rposition(|entry| !is_pinned(entry)) else {
+            let preferred = self.preferred.borrow();
+            let Some(index) = entries
+                .iter()
+                .rposition(|entry| !is_pinned(entry) && Some(&entry.path) != preferred.as_ref())
+                .or_else(|| entries.iter().rposition(|entry| !is_pinned(entry)))
+            else {
                 break;
             };
             let Some(evicted) = entries.remove(index) else {
@@ -397,10 +471,34 @@ mod tests {
     }
 
     #[test]
-    fn oversized_neighbor_is_not_retained() {
+    fn oversized_neighbor_preserves_cached_revisits() {
         let cache = Cache::new(3, 10_000);
+        put(&cache, "small", 10, 10);
         put(&cache, "neighbor", 100, 100);
         assert!(!cache.contains(Path::new("neighbor")));
+        assert!(cache.contains(Path::new("small")));
+
+        cache.put_foreground("large".into(), decoded(100, 100), "image/png".into());
+        cache.pin(Path::new("next"));
+        assert!(!cache.contains(Path::new("large")));
+        assert!(cache.contains(Path::new("small")));
+    }
+
+    #[test]
+    fn second_prediction_cannot_displace_the_next_image() {
+        let cache = Cache::new(4, 1000);
+        put(&cache, "next", 10, 10);
+        put(&cache, "old", 10, 10);
+        cache.prefer(Some(Path::new("next")));
+
+        assert_eq!(cache.neighbor_budget(Path::new("far")), 600);
+        put(&cache, "far", 20, 10);
+        assert!(!cache.contains(Path::new("far")));
+        assert!(cache.contains(Path::new("old")));
+        put(&cache, "far", 15, 10);
+        assert!(cache.contains(Path::new("next")));
+        assert!(cache.contains(Path::new("far")));
+        assert!(!cache.contains(Path::new("old")));
     }
 
     #[test]

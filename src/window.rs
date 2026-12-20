@@ -3,7 +3,7 @@
 //! Private child modules own widget assembly, folder-monitor adaptation,
 //! and the image-animation playback gate.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -85,6 +85,18 @@ enum Arrival {
     Direct,
     Refresh,
     Step { direction: Direction, budget: u32 },
+}
+
+enum DecodeTarget {
+    Opening,
+    Selected(u64, Arrival),
+}
+
+type DecodeResult = Result<(Rc<Decoded>, String), loader::DecodeError>;
+
+struct Opening {
+    path: PathBuf,
+    result: Option<DecodeResult>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,8 +218,9 @@ pub(crate) struct App {
     animation: RefCell<Option<Rc<animation::Playback>>>,
     animation_btn: gtk::Button,
     cache: loader::Cache,
-    decodes: RefCell<loader::Scheduler<(u64, Arrival)>>,
-    editable_mimes: RefCell<BTreeSet<String>>,
+    decodes: RefCell<loader::Scheduler<DecodeTarget>>,
+    opening: RefCell<Option<Opening>>,
+    editable_mimes: RefCell<Option<BTreeSet<String>>>,
     /// Created on the first video (lazy GStreamer init, NFR-1.1) and
     /// reused; `None` also while videos have never been opened.
     player: RefCell<Option<Rc<Player>>>,
@@ -232,6 +245,7 @@ pub(crate) struct App {
     mute_btn: gtk::Button,
     speed_btn: gtk::MenuButton,
     speed_label: gtk::Label,
+    displayed_rate: Cell<f64>,
     speed_action: gio::SimpleAction,
     subtitle_btn: gtk::MenuButton,
     markup_context_menu: gio::Menu,
@@ -242,14 +256,15 @@ pub(crate) struct App {
     subtitle_context_menu: gio::Menu,
     subtitle_action: gio::SimpleAction,
     save_btn: gtk::Button,
-    /// (window width, transport shown, time length) the video controls
-    /// were last fitted for.
-    fitted_for: Cell<Option<(i32, bool, usize)>>,
+    fitted_for: Cell<Option<(i32, bool)>>,
     /// The bottom control bar; measured to size the seek bar to the room
     /// left over beside the labels and buttons.
     control_bar: gtk::Box,
     seek_bar: gtk::Scale,
     time_label: gtk::Label,
+    // While scrubbing the thumb and the playback clock can disagree.
+    clock_seconds: Cell<Option<(u64, u64)>>,
+    seek_seconds: Cell<Option<(u64, u64)>>,
     /// Frame-clock tick driving the seek bar; installed only while the
     /// transport is on screen so a hidden overlay costs nothing (NFR-2.1).
     transport_tick: RefCell<Option<gtk::TickCallbackId>>,
@@ -286,8 +301,8 @@ pub(crate) struct App {
     toast_label: gtk::Label,
     toast_undo: gtk::Button,
     toast_undo_id: Cell<Option<UndoId>>,
-    help_label: gtk::Label,
-    help_scroll: gtk::ScrolledWindow,
+    overlay: gtk::Overlay,
+    help: OnceCell<gtk::ScrolledWindow>,
     help_previous_focus: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
     forwarded_key_targets: RefCell<BTreeMap<u32, glib::WeakRef<gtk::Widget>>>,
     chrome: Vec<gtk::Widget>,
@@ -320,6 +335,7 @@ impl App {
             self.clear_media();
         }
         self.present_default();
+        self.cancel_open_decode();
         let Some(job) = self.open_scans.borrow_mut().request(path.to_path_buf()) else {
             return;
         };
@@ -329,10 +345,7 @@ impl App {
             let mut job = job;
             loop {
                 let requested_path = job.request.clone();
-                let result = gio::spawn_blocking(move || {
-                    Folder::scan_target(&job.request, sort, &job.cancelled)
-                })
-                .await;
+                let result = Self::scan_open(&weak, job, sort).await;
                 let Some(app) = weak.upgrade() else { return };
                 let (current, next) = app.open_scans.borrow_mut().finish();
                 if app.shutting_down.get() {
@@ -340,7 +353,15 @@ impl App {
                 }
                 if current {
                     match result {
-                        Ok(outcome) => app.apply_open_outcome(outcome),
+                        Ok((outcome, unchanged)) => {
+                            if !unchanged {
+                                app.cancel_open_decode();
+                                if let OpenOutcome::File { path, .. } = &outcome {
+                                    app.cache.invalidate(path);
+                                }
+                            }
+                            app.apply_open_outcome(outcome);
+                        }
                         Err(error) => {
                             eprintln!("kina: folder scan worker panicked: {error:?}");
                             app.show_error(
@@ -375,12 +396,33 @@ impl App {
                 }
             }
             OpenOutcome::File { path, folder } => {
-                self.install_folder(folder);
-                let idx = self.navigation.borrow().index_of(&path);
-                match idx {
-                    Some(idx) => self.show_index(idx, Arrival::Direct),
-                    None => self.show_error(&path, &excluded_path_message(&path)),
+                let opening = self.opening.take().filter(|opening| opening.path == path);
+                if opening.is_some() {
+                    // Preserve the validated job for promotion by show_destination.
+                    self.set_folder(folder);
+                } else {
+                    self.install_folder(folder);
                 }
+
+                let idx = self.navigation.borrow().index_of(&path);
+                let Some(destination) =
+                    idx.and_then(|idx| self.navigation.borrow_mut().select(idx))
+                else {
+                    self.show_error(&path, &excluded_path_message(&path));
+                    return;
+                };
+                if let Some(result) = opening.and_then(|opening| opening.result) {
+                    match result {
+                        Ok((decoded, mime)) => self.cache.put_foreground(path, decoded, mime),
+                        Err(error) => {
+                            self.set_current_name(Some(&path));
+                            self.update_pos_label();
+                            self.image_decode_failed(&path, &error, Arrival::Direct);
+                            return;
+                        }
+                    }
+                }
+                self.show_destination(destination, Arrival::Direct);
             }
         }
     }
@@ -456,9 +498,14 @@ impl App {
     }
 
     fn install_folder(self: &Rc<Self>, folder: Folder) {
+        self.opening.take();
+        self.decodes.borrow_mut().cancel_all();
+        self.set_folder(folder);
+    }
+
+    fn set_folder(self: &Rc<Self>, folder: Folder) {
         self.fs_refresh_timer.cancel();
         self.sidecar_scans.borrow_mut().cancel_all();
-        self.decodes.borrow_mut().cancel_all();
         let len = folder.len();
         self.fs_queries.borrow_mut().cancel_all();
         let (directory, set) = {
@@ -527,6 +574,7 @@ impl App {
         if self.view.cancel_markup() {
             self.update_cursor();
         }
+        let was_video = self.is_video_showing();
         let idx = destination.index;
         let path = destination.path.clone();
         let generation = destination.generation;
@@ -539,29 +587,54 @@ impl App {
             path: path.clone(),
             snapshot,
         };
-        self.update_control_mode();
         self.cache.pin(&path);
+        let cached = self.cache.get(&path);
+        if cached.is_none() {
+            self.update_control_mode();
+            self.show_status("Loading…");
+        }
         self.set_current_name(Some(&path));
-        self.show_status("Loading…");
         self.update_pos_label();
         // Stop any active video playback immediately so sound and frames
         // do not continue while loading or discovering sidecars.
-        self.stop_video();
+        if was_video
+            || self
+                .player
+                .borrow()
+                .as_ref()
+                .is_some_and(|player| player.has_video())
+        {
+            self.stop_video();
+        }
         if config::is_video(&path) {
             self.schedule_video(destination);
-            self.schedule_decodes(idx, None);
+            self.schedule_decodes(idx, arrival, None);
             return;
         }
         self.sidecar_scans.borrow_mut().cancel_all();
 
-        let foreground = if let Some((decoded, mime)) = self.cache.get(&path) {
+        let foreground = if let Some((decoded, mime)) = cached {
             crate::applog!("show: {} (cache hit)", path.display());
             self.apply_decoded(path, decoded, mime, generation);
             None
         } else {
-            Some((path, (generation, arrival)))
+            Some((path, DecodeTarget::Selected(generation, arrival)))
         };
-        self.schedule_decodes(idx, foreground);
+        self.schedule_decodes(idx, arrival, foreground);
+    }
+
+    fn image_decode_failed(
+        self: &Rc<Self>,
+        path: &Path,
+        error: &loader::DecodeError,
+        arrival: Arrival,
+    ) {
+        eprintln!("kina: decode {}: {error}", path.display());
+        self.on_decode_failed(
+            path,
+            &error::message(error, "Could not open the image."),
+            arrival,
+        );
     }
 
     /// A file did not decode. Stepping through a folder carries on in the
@@ -724,9 +797,10 @@ impl App {
         // Blank rather than carry the previous video's numbers over the
         // moment before this one's duration is known.
         self.seek_bar.set_value(0.0);
-        self.seek_bar
-            .update_property(&[gtk::accessible::Property::ValueText("Duration unknown")]);
+        self.update_seek_value_text(0.0);
+        self.clock_seconds.set(None);
         self.time_label.set_text("");
+        self.fitted_for.set(None);
         self.update_transport();
         if self.chrome_visible() {
             self.start_transport_tick();
@@ -781,6 +855,7 @@ impl App {
         // sources, then prevent monitors and timers from scheduling more UI
         // work while the close request proceeds.
         self.open_scans.borrow_mut().cancel_all();
+        self.opening.take();
         self.subtitle_attachments.borrow_mut().cancel_all();
         self.sidecar_scans.borrow_mut().cancel_all();
         self.navigation.borrow_mut().supersede();
@@ -1013,22 +1088,13 @@ impl App {
     /// and the CC/speed menus yield before play, Trash, or the seek target
     /// (FR-10.5/10.7).
     fn fit_seek_bar(&self) {
-        // Every measurement here forces a layout pass, and this is called
-        // from the per-frame transport tick. Only the window width and
-        // which mode we are in can change the answer.
-        // The label lengths belong in the key, not just the window size:
-        // the bar's minimum grows the moment the clock goes from empty to
-        // "0:03 / 0:10", and a fit computed before that is stale.
-        let key = (
-            self.win.width(),
-            self.transport.is_visible(),
-            self.time_label.text().len(),
-        );
+        // Label width changes invalidate the fit when text is updated.
+        let key = (self.win.width(), self.transport.is_visible());
         if self.fitted_for.get() == Some(key) {
             return;
         }
         self.fitted_for.set(Some(key));
-        let (width, video, ..) = key;
+        let (width, video) = key;
         if !video {
             return;
         }
@@ -1145,31 +1211,51 @@ impl App {
             .as_ref()
             .and_then(|player| player.progress());
         let Some((position, duration)) = progress else {
-            self.seek_bar
-                .update_property(&[gtk::accessible::Property::ValueText("Duration unknown")]);
+            self.update_seek_value_text(0.0);
             return;
         };
         // While the pointer holds the thumb it owns the bar's value.
         if duration > 0.0 && !self.scrubbing.get() {
             self.seek_bar.set_value(position / duration);
         }
-        let time = format!("{} / {}", format_time(position), format_time(duration));
-        if self.time_label.text() != time {
-            self.time_label.set_text(&time);
-        }
+        self.update_time_label(position, duration);
         self.update_seek_value_text(duration);
+    }
+
+    fn update_time_label(&self, position: f64, duration: f64) {
+        let seconds = (rounded_seconds(position), rounded_seconds(duration));
+        if self.clock_seconds.replace(Some(seconds)) == Some(seconds) {
+            return;
+        }
+
+        let time = format!(
+            "{} / {}",
+            format_seconds(seconds.0),
+            format_seconds(seconds.1)
+        );
+        if self.time_label.text().len() != time.len() {
+            self.fitted_for.set(None);
+        }
+        self.time_label.set_text(&time);
     }
 
     /// Expose the thumb target in time units rather than normalized fractions.
     fn update_seek_value_text(&self, duration: f64) {
-        let text = if duration.is_finite() && duration > 0.0 {
-            format!(
-                "{} of {}",
-                format_time(self.seek_bar.value() * duration),
-                format_time(duration)
+        let seconds = (duration.is_finite() && duration > 0.0).then(|| {
+            (
+                rounded_seconds(self.seek_bar.value() * duration),
+                rounded_seconds(duration),
             )
-        } else {
-            "Duration unknown".to_string()
+        });
+        if self.seek_seconds.replace(seconds) == seconds {
+            return;
+        }
+
+        let text = match seconds {
+            Some((position, total)) => {
+                format!("{} of {}", format_seconds(position), format_seconds(total))
+            }
+            None => "Duration unknown".to_string(),
         };
         self.seek_bar
             .update_property(&[gtk::accessible::Property::ValueText(&text)]);
@@ -1584,6 +1670,20 @@ impl App {
         mime: String,
         generation: u64,
     ) {
+        if matches!(&*decoded, Decoded::Static { .. }) && self.editable_mimes.borrow().is_none() {
+            // An empty set keeps save disabled while the one discovery request runs.
+            self.editable_mimes.replace(Some(BTreeSet::new()));
+            glib::spawn_future_local(clone!(
+                #[weak(rename_to = app)]
+                self,
+                async move {
+                    let mimes = fileops::editable_mime_types().await;
+                    app.editable_mimes.replace(Some(mimes));
+                    app.update_save_enabled();
+                }
+            ));
+        }
+
         self.hide_status();
         *self.media.borrow_mut() = MediaState::Image {
             path,
@@ -1705,11 +1805,17 @@ impl App {
                     };
                     // Allocation can change fit zoom without another view signal.
                     let zoom = app.view.zoom_percent() / 100.0;
+                    let (width, height) = svg_render_size(*nominal, zoom);
+                    if app.view.texture_size().is_some_and(|(w, h)| {
+                        (w.unsigned_abs(), h.unsigned_abs()) == (width, height)
+                    }) {
+                        return;
+                    }
                     let request = SvgRequest {
                         decoded: decoded.clone(),
                         generation,
-                        width: svg_render_dimension(nominal.0 * zoom),
-                        height: svg_render_dimension(nominal.1 * zoom),
+                        width,
+                        height,
                     };
                     let job = app.svg_renders.borrow_mut().request(request);
                     if let Some(job) = job {
@@ -1765,28 +1871,39 @@ impl App {
         });
     }
 
+    fn invalidate_decode(&self, path: &Path) {
+        self.cache.invalidate(path);
+        self.decodes.borrow_mut().invalidate(path);
+        if let Some(opening) = self.opening.borrow_mut().as_mut()
+            && opening.path == path
+        {
+            opening.result = None;
+        }
+    }
+
     fn schedule_decodes(
         self: &Rc<Self>,
         index: usize,
-        foreground: Option<(PathBuf, (u64, Arrival))>,
+        arrival: Arrival,
+        foreground: Option<(PathBuf, DecodeTarget)>,
     ) {
-        let neighbors: Vec<PathBuf> = {
-            let navigation = self.navigation.borrow();
-            [index.checked_sub(1), Some(index + 1)]
-                .into_iter()
-                .flatten()
-                .filter_map(|neighbor_index| navigation.get(neighbor_index))
-                // Videos are streamed, never pre-decoded (FR-10.2).
-                .filter(|path| !config::is_video(path))
-                .map(Path::to_path_buf)
-                .collect()
+        self.cancel_open_decode();
+        let navigation = self.navigation.borrow();
+        let neighbors = if self.cfg.cache_budget_mb == 0 {
+            [None, None]
+        } else {
+            prefetch_paths(&navigation, index, arrival, self.cfg.wrap)
         };
+        self.cache.prefer(neighbors[0]);
         self.decodes.borrow_mut().replace(
             foreground,
             neighbors
                 .into_iter()
-                .filter(|path| !self.cache.contains(path)),
+                .flatten()
+                .filter(|path| !self.cache.contains(path) && self.cache.neighbor_budget(path) > 0)
+                .map(Path::to_owned),
         );
+        drop(navigation);
         self.start_decodes();
     }
 
@@ -1797,21 +1914,46 @@ impl App {
             };
             let weak = Rc::downgrade(self);
             glib::spawn_future_local(async move {
-                let result = loader::decode(&job.path, &job.cancellable).await;
+                let result = loader::decode(
+                    &job.path,
+                    &job.cancellable,
+                    |nominal| {
+                        let zoom = weak
+                            .upgrade()
+                            .map_or(1.0, |app| app.view.initial_image_zoom(nominal));
+                        svg_render_size(nominal, zoom)
+                    },
+                    || {
+                        let app = weak.upgrade()?;
+                        app.decodes
+                            .borrow()
+                            .is_neighbor(&job.path)
+                            .then(|| app.cache.neighbor_budget(&job.path))
+                    },
+                )
+                .await;
                 let Some(app) = weak.upgrade() else { return };
-                app.on_decode_completed(job.path, result);
+                if let Some(result) = result.transpose() {
+                    app.on_decode_completed(job.path, result);
+                } else {
+                    app.decodes.borrow_mut().finish(&job.path);
+                    app.start_decodes();
+                }
             });
         }
     }
 
-    fn on_decode_completed(
-        self: &Rc<Self>,
-        path: PathBuf,
-        result: Result<(Rc<Decoded>, String), loader::DecodeError>,
-    ) {
+    fn on_decode_completed(self: &Rc<Self>, path: PathBuf, result: DecodeResult) {
         let interest = self.decodes.borrow_mut().finish(&path);
         match interest {
-            Some(loader::Interest::Foreground((generation, arrival)))
+            Some(loader::Interest::Foreground(DecodeTarget::Opening)) => {
+                if let Some(opening) = self.opening.borrow_mut().as_mut()
+                    && opening.path == path
+                {
+                    opening.result = Some(result);
+                }
+            }
+            Some(loader::Interest::Foreground(DecodeTarget::Selected(generation, arrival)))
                 if self.navigation.borrow().is_current_generation(generation) =>
             {
                 match result {
@@ -1821,12 +1963,7 @@ impl App {
                         self.apply_decoded(path, decoded, mime, generation);
                     }
                     Err(error) => {
-                        eprintln!("kina: decode {}: {error}", path.display());
-                        self.on_decode_failed(
-                            &path,
-                            &error::message(&error, "Could not open the image."),
-                            arrival,
-                        );
+                        self.image_decode_failed(&path, &error, arrival);
                     }
                 }
             }
@@ -1844,6 +1981,7 @@ impl App {
     /// decoded image, and bump the generation so async work already in
     /// flight knows it has been superseded.
     fn clear_media(&self) {
+        self.opening.take();
         self.cancel_svg_renders();
         self.fs_refresh_timer.cancel();
         self.sidecar_scans.borrow_mut().cancel_all();
@@ -2038,8 +2176,7 @@ impl App {
                             path.display(),
                             started.elapsed().as_secs_f64() * 1000.0
                         );
-                        app.cache.invalidate(&path);
-                        app.decodes.borrow_mut().invalidate(&path);
+                        app.invalidate_decode(&path);
                         if !app.shutting_down.get()
                             && app
                                 .operations
@@ -2246,8 +2383,7 @@ impl App {
                             u32::from(rotation) * 90,
                             started.elapsed().as_secs_f64() * 1000.0
                         );
-                        app.cache.invalidate(&path);
-                        app.decodes.borrow_mut().invalidate(&path);
+                        app.invalidate_decode(&path);
                         if !app.shutting_down.get() {
                             match outcome {
                                 fileops::SaveRotationOutcome::Saved => app.flash("Saved"),
@@ -2292,7 +2428,12 @@ impl App {
             MediaState::Image { decoded, mime, .. }
                 if matches!(&**decoded, Decoded::Static { .. }) =>
             {
-                if self.editable_mimes.borrow().contains(mime) {
+                if self
+                    .editable_mimes
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|types| types.contains(mime))
+                {
                     None
                 } else {
                     Some(SaveBlockReason::UnsupportedMime)
@@ -2387,24 +2528,28 @@ impl App {
         widget.set_visible(visible);
     }
 
+    fn help_visible(&self) -> bool {
+        self.help.get().is_some_and(WidgetExt::get_visible)
+    }
+
     /// Keep one weak return target while help temporarily owns keyboard focus.
     fn set_help_visible(&self, visible: bool) {
-        if visible == self.help_scroll.get_visible() {
+        if visible == self.help_visible() {
             return;
         }
         if visible {
             *self.help_previous_focus.borrow_mut() =
                 RootExt::focus(&self.win).map(|w| w.downgrade());
-            self.help_scroll.set_visible(true);
-            self.help_scroll.vadjustment().set_value(0.0);
-            self.help_scroll.grab_focus();
+            self.help_scroll().set_visible(true);
+            self.help_scroll().vadjustment().set_value(0.0);
+            self.help_scroll().grab_focus();
         } else {
             let previous = self
                 .help_previous_focus
                 .borrow_mut()
                 .take()
                 .and_then(|w| w.upgrade());
-            self.help_scroll.set_visible(false);
+            self.help_scroll().set_visible(false);
             if !previous.is_some_and(|w| w.is_visible() && w.is_sensitive() && w.grab_focus()) {
                 self.view.grab_focus();
             }
@@ -2422,7 +2567,7 @@ impl App {
         }
         let scroll = match key {
             gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
-                self.help_scroll.grab_focus();
+                self.help_scroll().grab_focus();
                 return glib::Propagation::Stop;
             }
             gdk::Key::Up | gdk::Key::Left => gtk::ScrollType::StepBackward,
@@ -2437,7 +2582,7 @@ impl App {
             gdk::Key::space => gtk::ScrollType::PageForward,
             _ => return glib::Propagation::Proceed,
         };
-        self.help_scroll.emit_scroll_child(scroll, false);
+        self.help_scroll().emit_scroll_child(scroll, false);
         // Consume the key even at a boundary, so the Viewer shortcut cannot
         // navigate to another file when help reaches its first or last row.
         glib::Propagation::Stop
@@ -2508,12 +2653,13 @@ impl App {
     }
 
     fn update_playback_rate(&self, rate: f64) {
-        let label = format_playback_rate(rate);
-        if self.speed_label.text() != label {
-            self.speed_label.set_text(&label);
-            self.speed_action.set_state(&rate.to_variant());
-            self.fitted_for.set(None);
+        if self.displayed_rate.replace(rate) == rate {
+            return;
         }
+
+        self.speed_label.set_text(&format_playback_rate(rate));
+        self.speed_action.set_state(&rate.to_variant());
+        self.fitted_for.set(None);
     }
 
     fn set_playback_rate(self: &Rc<Self>, rate: f64) {
@@ -2654,7 +2800,7 @@ impl App {
             markup_can_undo: markup.is_some_and(|status| status.can_undo),
             can_save: self.can_save(),
             can_undo_trash: !self.media.borrow().detached() && self.operations.borrow().has_undo(),
-            help_visible: self.help_scroll.get_visible(),
+            help_visible: self.help_visible(),
             fullscreen: self.win.is_fullscreen(),
         }
     }
@@ -2841,7 +2987,7 @@ impl App {
                     self.win.fullscreen();
                 }
             }
-            Command::ToggleHelp => self.set_help_visible(!self.help_scroll.get_visible()),
+            Command::ToggleHelp => self.set_help_visible(!self.help_visible()),
             Command::CancelMarkupDraft => {
                 self.view.cancel_markup_draft();
                 self.update_undo_enabled();
@@ -2861,10 +3007,59 @@ impl App {
 
 // ----- helpers ----------------------------------------------------------
 
+/// Direct opens cover both directions. A step predicts two images along
+/// the path of travel, falling back to the other side at a boundary or video.
+fn prefetch_paths(
+    navigation: &Navigation,
+    index: usize,
+    arrival: Arrival,
+    wrap: bool,
+) -> [Option<&Path>; 2] {
+    let image = |candidate: Option<usize>| {
+        candidate
+            .filter(|&i| i != index)
+            .and_then(|i| navigation.get(i))
+            .filter(|path| !config::is_video(path))
+    };
+    let previous = navigation.prev_from(index, wrap);
+    let next = navigation.next_from(index, wrap);
+    let (ahead, behind, second) = match arrival {
+        Arrival::Step {
+            direction: Direction::Next,
+            ..
+        } => (
+            next,
+            previous,
+            next.and_then(|i| navigation.next_from(i, wrap)),
+        ),
+        Arrival::Step {
+            direction: Direction::Previous,
+            ..
+        } => (
+            previous,
+            next,
+            previous.and_then(|i| navigation.prev_from(i, wrap)),
+        ),
+        Arrival::Direct | Arrival::Refresh => (previous, next, None),
+    };
+
+    match image(ahead) {
+        Some(first) => [Some(first), image(second).or_else(|| image(behind))],
+        None => [image(behind), None],
+    }
+}
+
 fn cache_budget_bytes(mebibytes: u32) -> usize {
     usize::try_from(mebibytes)
         .unwrap_or(usize::MAX)
         .saturating_mul(1024 * 1024)
+}
+
+fn svg_render_size(nominal: (f64, f64), zoom: f64) -> (u32, u32) {
+    (
+        svg_render_dimension(nominal.0 * zoom),
+        svg_render_dimension(nominal.1 * zoom),
+    )
 }
 
 fn svg_render_dimension(value: f64) -> u32 {
@@ -2990,6 +3185,9 @@ fn rebuild_audio_menu(menu: &gio::Menu, snapshot: &AudioSnapshot) {
 }
 
 fn rebuild_audio_context(context: &gio::Menu, audio: &gio::Menu, video: bool, track_count: usize) {
+    if (context.n_items() > 0) == (video && track_count > 1) {
+        return;
+    }
     context.remove_all();
     if video && track_count > 1 {
         context.append_submenu(Some("Audio Track"), audio);
@@ -3024,6 +3222,9 @@ fn rebuild_subtitle_menu(menu: &gio::Menu, snapshot: &SubtitleSnapshot) {
 }
 
 fn rebuild_subtitle_context(context: &gio::Menu, subtitles: &gio::Menu, video: bool) {
+    if (context.n_items() > 0) == video {
+        return;
+    }
     context.remove_all();
     if video {
         context.append_submenu(Some("Subtitles"), subtitles);
@@ -3031,6 +3232,9 @@ fn rebuild_subtitle_context(context: &gio::Menu, subtitles: &gio::Menu, video: b
 }
 
 fn rebuild_markup_context(context: &gio::Menu, available: bool) {
+    if (context.n_items() > 0) == available {
+        return;
+    }
     context.remove_all();
     if available {
         context.append(Some("Quick Markup"), Some(&Action::Markup.detailed_name()));
@@ -3176,7 +3380,14 @@ const fn save_control_visible(can_save: bool, rotation: u8) -> bool {
 
 /// `M:SS`, or `H:MM:SS` from the first hour (FR-10.5).
 fn format_time(secs: f64) -> String {
-    let s = Duration::try_from_secs_f64(secs.max(0.0).round()).map_or(0, |value| value.as_secs());
+    format_seconds(rounded_seconds(secs))
+}
+
+fn rounded_seconds(secs: f64) -> u64 {
+    Duration::try_from_secs_f64(secs.max(0.0).round()).map_or(0, |value| value.as_secs())
+}
+
+fn format_seconds(s: u64) -> String {
     let (h, m, s) = (s / 3600, (s % 3600) / 60, s % 60);
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
@@ -4120,6 +4331,31 @@ mod tests {
         assert_eq!(navigation.next(false), None);
         assert_eq!(navigation.prev(true), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn steps_predict_two_images_and_respect_video_and_wrap_boundaries() {
+        let (dir, navigation) =
+            navigation_of("predict", &["a.jpg", "b.jpg", "c.jpg", "d.webm", "e.png"]);
+        let predict = |index, direction, wrap| {
+            let step = Arrival::Step {
+                direction,
+                budget: SKIP_BUDGET,
+            };
+            super::prefetch_paths(&navigation, index, step, wrap)
+        };
+        let at = |index| navigation.get(index);
+
+        assert_eq!(predict(0, Direction::Next, false), [at(1), at(2)]);
+        assert_eq!(predict(2, Direction::Previous, false), [at(1), at(0)]);
+        assert_eq!(predict(2, Direction::Next, false), [at(1), None]);
+        assert_eq!(predict(4, Direction::Next, true), [at(0), at(1)]);
+        assert_eq!(predict(0, Direction::Previous, true), [at(4), at(1)]);
+        assert_eq!(
+            super::prefetch_paths(&navigation, 1, Arrival::Direct, false),
+            [at(0), at(2)]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
