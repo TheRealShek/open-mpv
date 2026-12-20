@@ -88,13 +88,11 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ${{ needs.changes.outputs.image || 'fedora:44' }}
-      credentials:
-        username: ${{ needs.changes.outputs.image && github.actor || '' }}
-        password: ${{ needs.changes.outputs.image && github.token || '' }}
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
       XDG_RUNTIME_DIR: /tmp/kina-runtime
 
     steps:
