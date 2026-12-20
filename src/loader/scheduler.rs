@@ -67,11 +67,24 @@ impl<T> Scheduler<T> {
                 });
             }
         }
-        for active in &mut self.active {
-            let desired = self
-                .pending
-                .iter()
-                .position(|request| request.path == active.job.path);
+        // Only the first requested neighbor may keep the speculative slot.
+        // Leave lower-priority work queued even when cancelling an active job.
+        let preferred = self
+            .pending
+            .iter()
+            .find(|request| matches!(request.interest, Interest::Neighbor))
+            .and_then(|neighbor| {
+                self.active
+                    .iter()
+                    .position(|active| active.job.path == neighbor.path)
+            });
+
+        for (slot, active) in self.active.iter_mut().enumerate() {
+            let desired = self.pending.iter().position(|request| {
+                request.path == active.job.path
+                    && (matches!(request.interest, Interest::Foreground(_))
+                        || preferred == Some(slot))
+            });
             if !active.job.cancellable.is_cancelled()
                 && let Some(index) = desired
             {
@@ -79,23 +92,6 @@ impl<T> Scheduler<T> {
             } else {
                 active.interest = None;
                 active.job.cancellable.cancel();
-            }
-        }
-        // A former foreground can become a second neighbor. Preempt that
-        // extra speculation so a newly requested foreground is not left
-        // waiting for two still-wanted neighbors to decode in full.
-        let mut kept_neighbor = false;
-        for active in &mut self.active {
-            if matches!(active.interest, Some(Interest::Neighbor)) {
-                if kept_neighbor {
-                    self.pending.push(Request {
-                        path: active.job.path.clone(),
-                        interest: Interest::Neighbor,
-                    });
-                    active.interest = None;
-                    active.job.cancellable.cancel();
-                }
-                kept_neighbor = true;
             }
         }
     }
@@ -258,6 +254,22 @@ mod tests {
             Some(Interest::Neighbor)
         ));
         assert!(scheduler.start().is_none());
+    }
+
+    #[test]
+    fn reversing_priority_requeues_the_active_neighbor() {
+        let mut scheduler = Scheduler::<u64>::default();
+        scheduler.replace(None, ["a".into(), "b".into()]);
+        let old = scheduler.start().unwrap();
+
+        scheduler.replace(None, ["b".into(), "a".into()]);
+        assert!(old.cancellable.is_cancelled());
+        let preferred = scheduler.start().unwrap();
+        assert_eq!(preferred.path, Path::new("b"));
+        assert!(scheduler.finish(&old.path).is_none());
+        assert!(scheduler.start().is_none());
+        scheduler.finish(&preferred.path);
+        assert_eq!(scheduler.start().unwrap().path, Path::new("a"));
     }
 
     #[test]

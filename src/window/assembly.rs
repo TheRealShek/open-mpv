@@ -246,7 +246,7 @@ impl App {
             media: RefCell::new(MediaState::Empty),
             animation: RefCell::new(None),
             animation_btn,
-            cache: loader::Cache::new(3, cache_budget_bytes(config.cache_budget_mb)),
+            cache: loader::Cache::new(16, cache_budget_bytes(config.cache_budget_mb)),
             decodes: RefCell::new(loader::Scheduler::default()),
             editable_mimes: RefCell::new(BTreeSet::new()),
             player: RefCell::new(None),

@@ -240,7 +240,7 @@ impl App {
             snapshot,
         };
         self.update_control_mode();
-        self.schedule_decodes(index, None);
+        self.schedule_decodes(index, Arrival::Refresh, None);
         true
     }
 

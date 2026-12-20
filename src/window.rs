@@ -549,7 +549,7 @@ impl App {
         self.stop_video();
         if config::is_video(&path) {
             self.schedule_video(destination);
-            self.schedule_decodes(idx, None);
+            self.schedule_decodes(idx, arrival, None);
             return;
         }
         self.sidecar_scans.borrow_mut().cancel_all();
@@ -561,7 +561,7 @@ impl App {
         } else {
             Some((path, (generation, arrival)))
         };
-        self.schedule_decodes(idx, foreground);
+        self.schedule_decodes(idx, arrival, foreground);
     }
 
     /// A file did not decode. Stepping through a folder carries on in the
@@ -1768,11 +1768,22 @@ impl App {
     fn schedule_decodes(
         self: &Rc<Self>,
         index: usize,
+        arrival: Arrival,
         foreground: Option<(PathBuf, (u64, Arrival))>,
     ) {
         let neighbors: Vec<PathBuf> = {
             let navigation = self.navigation.borrow();
-            [index.checked_sub(1), Some(index + 1)]
+            let mut indices = [index.checked_sub(1), Some(index + 1)];
+            if matches!(
+                arrival,
+                Arrival::Step {
+                    direction: Direction::Next,
+                    ..
+                }
+            ) {
+                indices.reverse();
+            }
+            indices
                 .into_iter()
                 .flatten()
                 .filter_map(|neighbor_index| navigation.get(neighbor_index))
