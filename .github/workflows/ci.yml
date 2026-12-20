@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  packages: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -20,6 +21,7 @@ jobs:
     name: Check changed paths
     runs-on: ubuntu-24.04
     outputs:
+      image: ${{ steps.image.outputs.image }}
       run_checks: ${{ steps.classify.outputs.run_checks }}
 
     steps:
@@ -60,21 +62,44 @@ jobs:
 
           echo "run_checks=${run_checks}" >> "$GITHUB_OUTPUT"
 
-  checks:
-    name: Required checks
+      - name: Resolve the Fedora 44 image
+        id: image
+        if: steps.classify.outputs.run_checks == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-ci"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          manifest=$(docker buildx imagetools inspect "$image:fedora-44")
+          digest=$(awk '$1 == "Digest:" {print $2}' <<< "$manifest")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "image=$image@$digest" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Fedora 44 / ${{ matrix.task }}
     needs: changes
-    if: >-
-      always() &&
-      (needs.changes.result != 'success' || needs.changes.outputs.run_checks == 'true')
+    if: needs.changes.outputs.run_checks == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [quality, release]
     runs-on: ubuntu-24.04
-    container: fedora:44
+    container:
+      image: ${{ needs.changes.outputs.image || 'fedora:44' }}
+      credentials:
+        username: ${{ needs.changes.outputs.image && github.actor || '' }}
+        password: ${{ needs.changes.outputs.image && github.token || '' }}
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
       XDG_RUNTIME_DIR: /tmp/kina-runtime
 
     steps:
       - name: Install Fedora dependencies
+        if: "!needs.changes.outputs.image"
         run: |
           dnf --setopt=install_weak_deps=False -y install \
             ImageMagick \
@@ -100,28 +125,28 @@ jobs:
             rpm-build \
             rust \
             rustfmt \
-            weston
+            weston \
+            zstd
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Configure compiler cache
-        id: sccache
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          disable_annotations: true
-          version: v0.17.0
-
-      - name: Enable compiler cache
-        if: steps.sccache.outcome == 'success'
+      - name: Identify Fedora toolchain
+        id: toolchain
         run: |
-          echo 'CARGO_INCREMENTAL=0' >> "$GITHUB_ENV"
-          echo 'RUSTC_WRAPPER=sccache' >> "$GITHUB_ENV"
-          echo 'SCCACHE_GHA_ENABLED=true' >> "$GITHUB_ENV"
-          echo 'SCCACHE_IGNORE_SERVER_IO_ERROR=1' >> "$GITHUB_ENV"
+          test "$(rpm -E %fedora)" = 44
+          rpm -qa | sort | sha256sum | cut -d ' ' -f1 | sed 's/^/key=/' >> "$GITHUB_OUTPUT"
+
+      - name: Reuse Cargo dependencies
+        continue-on-error: true
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: fedora44-${{ matrix.task }}-${{ steps.toolchain.outputs.key }}
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Validate repository files
+        if: matrix.task == 'quality'
         run: |
           python3 -m unittest discover -s packaging/tests -v
           shellcheck -x install.sh uninstall.sh packaging/build-rpm.sh packaging/source-ownership.sh
@@ -133,29 +158,43 @@ jobs:
           rpmspec -P packaging/fedora/kina.spec >/dev/null
 
       - name: Check formatting
+        if: matrix.task == 'quality'
         run: cargo fmt --check
 
       - name: Run Clippy
-        env:
-          # Clippy must analyze every crate, so compiler caching only adds overhead.
-          RUSTC_WRAPPER: ""
+        if: matrix.task == 'quality'
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Run tests
+        if: matrix.task == 'quality'
         run: |
           install -d -m 700 "$XDG_RUNTIME_DIR"
           dbus-run-session -- cargo test --locked
 
       - name: Run ignored Wayland tests
+        if: matrix.task == 'quality'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: dbus-run-session -- bash .github/scripts/run-wayland-tests.sh --headless
 
       - name: Build release binary
+        if: matrix.task == 'release'
         run: cargo build --release --locked
 
-      - name: Report compiler cache statistics
-        if: steps.sccache.outcome == 'success'
-        continue-on-error: true
-        run: sccache --show-stats
-
+  checks:
+    name: Required checks
+    needs: [changes, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require both builds or a confirmed documentation-only change
+        env:
+          CLASSIFIED: ${{ needs.changes.result }}
+          RUN_CHECKS: ${{ needs.changes.outputs.run_checks }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          test "$CLASSIFIED" = success
+          case "$RUN_CHECKS/$BUILD" in
+            true/success|false/skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac
