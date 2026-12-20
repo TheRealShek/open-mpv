@@ -1753,6 +1753,16 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
         };
         assert!(error.is_none(), "{error:?}");
     };
+    let updates = Rc::new(Cell::new(0));
+    let observed = updates.clone();
+    app.time_label
+        .connect_label_notify(move |_| observed.set(observed.get() + 1));
+    for position in [5.0, 5.1, 5.49, 5.5] {
+        app.update_time_label(position, 125.0);
+    }
+    assert_eq!(updates.get(), 2);
+    assert_eq!(app.time_label.text(), "0:06 / 2:05");
+
     app.seek_bar.set_value(0.5);
     app.update_seek_value_text(125.0);
     assert_value_text("1:03 of 2:05");

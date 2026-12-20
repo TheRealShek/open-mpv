@@ -718,7 +718,7 @@ impl Player {
     }
 
     /// Stream duration in seconds, cached once the demuxer reports it.
-    fn duration(&self) -> Option<f64> {
+    pub(crate) fn duration(&self) -> Option<f64> {
         if let Some(duration) = self.playback.borrow().cached_duration() {
             return Some(duration);
         }

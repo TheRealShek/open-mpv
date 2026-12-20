@@ -240,6 +240,7 @@ impl App {
             mute_btn,
             speed_btn: speed_btn.clone(),
             speed_label,
+            displayed_rate: Cell::new(1.0),
             speed_action,
             subtitle_btn: subtitle_btn.clone(),
             markup_context_menu,
@@ -254,6 +255,8 @@ impl App {
             control_bar: bar.clone(),
             seek_bar,
             time_label,
+            clock_seconds: Cell::new(None),
+            seek_seconds: Cell::new(None),
             transport_tick: RefCell::new(None),
             scrubbing: Cell::new(false),
             pointer_on_chrome: Cell::new(false),
@@ -459,10 +462,7 @@ impl App {
             #[weak]
             app,
             move |_| {
-                let duration = app
-                    .with_video(Player::progress)
-                    .flatten()
-                    .map_or(0.0, |(_, dur)| dur);
+                let duration = app.with_video(Player::duration).flatten().unwrap_or(0.0);
                 app.update_seek_value_text(duration);
             }
         ));

@@ -245,6 +245,7 @@ pub(crate) struct App {
     mute_btn: gtk::Button,
     speed_btn: gtk::MenuButton,
     speed_label: gtk::Label,
+    displayed_rate: Cell<f64>,
     speed_action: gio::SimpleAction,
     subtitle_btn: gtk::MenuButton,
     markup_context_menu: gio::Menu,
@@ -255,14 +256,15 @@ pub(crate) struct App {
     subtitle_context_menu: gio::Menu,
     subtitle_action: gio::SimpleAction,
     save_btn: gtk::Button,
-    /// (window width, transport shown, time length) the video controls
-    /// were last fitted for.
-    fitted_for: Cell<Option<(i32, bool, usize)>>,
+    fitted_for: Cell<Option<(i32, bool)>>,
     /// The bottom control bar; measured to size the seek bar to the room
     /// left over beside the labels and buttons.
     control_bar: gtk::Box,
     seek_bar: gtk::Scale,
     time_label: gtk::Label,
+    // While scrubbing the thumb and the playback clock can disagree.
+    clock_seconds: Cell<Option<(u64, u64)>>,
+    seek_seconds: Cell<Option<(u64, u64)>>,
     /// Frame-clock tick driving the seek bar; installed only while the
     /// transport is on screen so a hidden overlay costs nothing (NFR-2.1).
     transport_tick: RefCell<Option<gtk::TickCallbackId>>,
@@ -572,6 +574,7 @@ impl App {
         if self.view.cancel_markup() {
             self.update_cursor();
         }
+        let was_video = self.is_video_showing();
         let idx = destination.index;
         let path = destination.path.clone();
         let generation = destination.generation;
@@ -594,7 +597,15 @@ impl App {
         self.update_pos_label();
         // Stop any active video playback immediately so sound and frames
         // do not continue while loading or discovering sidecars.
-        self.stop_video();
+        if was_video
+            || self
+                .player
+                .borrow()
+                .as_ref()
+                .is_some_and(|player| player.has_video())
+        {
+            self.stop_video();
+        }
         if config::is_video(&path) {
             self.schedule_video(destination);
             self.schedule_decodes(idx, arrival, None);
@@ -786,9 +797,10 @@ impl App {
         // Blank rather than carry the previous video's numbers over the
         // moment before this one's duration is known.
         self.seek_bar.set_value(0.0);
-        self.seek_bar
-            .update_property(&[gtk::accessible::Property::ValueText("Duration unknown")]);
+        self.update_seek_value_text(0.0);
+        self.clock_seconds.set(None);
         self.time_label.set_text("");
+        self.fitted_for.set(None);
         self.update_transport();
         if self.chrome_visible() {
             self.start_transport_tick();
@@ -1076,22 +1088,13 @@ impl App {
     /// and the CC/speed menus yield before play, Trash, or the seek target
     /// (FR-10.5/10.7).
     fn fit_seek_bar(&self) {
-        // Every measurement here forces a layout pass, and this is called
-        // from the per-frame transport tick. Only the window width and
-        // which mode we are in can change the answer.
-        // The label lengths belong in the key, not just the window size:
-        // the bar's minimum grows the moment the clock goes from empty to
-        // "0:03 / 0:10", and a fit computed before that is stale.
-        let key = (
-            self.win.width(),
-            self.transport.is_visible(),
-            self.time_label.text().len(),
-        );
+        // Label width changes invalidate the fit when text is updated.
+        let key = (self.win.width(), self.transport.is_visible());
         if self.fitted_for.get() == Some(key) {
             return;
         }
         self.fitted_for.set(Some(key));
-        let (width, video, ..) = key;
+        let (width, video) = key;
         if !video {
             return;
         }
@@ -1208,31 +1211,51 @@ impl App {
             .as_ref()
             .and_then(|player| player.progress());
         let Some((position, duration)) = progress else {
-            self.seek_bar
-                .update_property(&[gtk::accessible::Property::ValueText("Duration unknown")]);
+            self.update_seek_value_text(0.0);
             return;
         };
         // While the pointer holds the thumb it owns the bar's value.
         if duration > 0.0 && !self.scrubbing.get() {
             self.seek_bar.set_value(position / duration);
         }
-        let time = format!("{} / {}", format_time(position), format_time(duration));
-        if self.time_label.text() != time {
-            self.time_label.set_text(&time);
-        }
+        self.update_time_label(position, duration);
         self.update_seek_value_text(duration);
+    }
+
+    fn update_time_label(&self, position: f64, duration: f64) {
+        let seconds = (rounded_seconds(position), rounded_seconds(duration));
+        if self.clock_seconds.replace(Some(seconds)) == Some(seconds) {
+            return;
+        }
+
+        let time = format!(
+            "{} / {}",
+            format_seconds(seconds.0),
+            format_seconds(seconds.1)
+        );
+        if self.time_label.text().len() != time.len() {
+            self.fitted_for.set(None);
+        }
+        self.time_label.set_text(&time);
     }
 
     /// Expose the thumb target in time units rather than normalized fractions.
     fn update_seek_value_text(&self, duration: f64) {
-        let text = if duration.is_finite() && duration > 0.0 {
-            format!(
-                "{} of {}",
-                format_time(self.seek_bar.value() * duration),
-                format_time(duration)
+        let seconds = (duration.is_finite() && duration > 0.0).then(|| {
+            (
+                rounded_seconds(self.seek_bar.value() * duration),
+                rounded_seconds(duration),
             )
-        } else {
-            "Duration unknown".to_string()
+        });
+        if self.seek_seconds.replace(seconds) == seconds {
+            return;
+        }
+
+        let text = match seconds {
+            Some((position, total)) => {
+                format!("{} of {}", format_seconds(position), format_seconds(total))
+            }
+            None => "Duration unknown".to_string(),
         };
         self.seek_bar
             .update_property(&[gtk::accessible::Property::ValueText(&text)]);
@@ -2630,12 +2653,13 @@ impl App {
     }
 
     fn update_playback_rate(&self, rate: f64) {
-        let label = format_playback_rate(rate);
-        if self.speed_label.text() != label {
-            self.speed_label.set_text(&label);
-            self.speed_action.set_state(&rate.to_variant());
-            self.fitted_for.set(None);
+        if self.displayed_rate.replace(rate) == rate {
+            return;
         }
+
+        self.speed_label.set_text(&format_playback_rate(rate));
+        self.speed_action.set_state(&rate.to_variant());
+        self.fitted_for.set(None);
     }
 
     fn set_playback_rate(self: &Rc<Self>, rate: f64) {
@@ -3356,7 +3380,14 @@ const fn save_control_visible(can_save: bool, rotation: u8) -> bool {
 
 /// `M:SS`, or `H:MM:SS` from the first hour (FR-10.5).
 fn format_time(secs: f64) -> String {
-    let s = Duration::try_from_secs_f64(secs.max(0.0).round()).map_or(0, |value| value.as_secs());
+    format_seconds(rounded_seconds(secs))
+}
+
+fn rounded_seconds(secs: f64) -> u64 {
+    Duration::try_from_secs_f64(secs.max(0.0).round()).map_or(0, |value| value.as_secs())
+}
+
+fn format_seconds(s: u64) -> String {
     let (h, m, s) = (s / 3600, (s % 3600) / 60, s % 60);
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
