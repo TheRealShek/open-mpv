@@ -1,6 +1,6 @@
 {
-  "base": "e9e74e9c58b5edfd34eea2fe494a5a0b598ec74f",
-  "version": "1.1.0",
-  "description": "More accessible controls, safer file operations and more reliable playback",
-  "date": "2026-12-19"
+  "base": "b3388cae0f2be6a105d759d224a1b76965632ef3",
+  "version": "1.2.0",
+  "description": "Rebrand open-mpv to Kina with legacy migration support",
+  "date": "2026-12-20"
 }

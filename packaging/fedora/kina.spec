@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           kina
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Minimalist local photo and video viewer
 License:        MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND ISC AND MPL-2.0 AND Unicode-3.0
@@ -82,6 +82,9 @@ XDG_RUNTIME_DIR=%{_builddir}/kina-runtime \
 %{_datadir}/metainfo/io.github.TheRealShek.Kina.metainfo.xml
 
 %changelog
+* Sun Dec 20 2026 therealshek <TheRealShek@users.noreply.github.com> - 1.2.0-1
+- Rebrand open-mpv to Kina with legacy migration support
+
 * Sat Dec 19 2026 therealshek <TheRealShek@users.noreply.github.com> - 1.1.0-1
 - More accessible controls, safer file operations and more reliable playback
 
