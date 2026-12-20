@@ -1,11 +1,14 @@
 # shellcheck shell=bash disable=SC2034,SC2154
 # Local native package for Arch/Omarchy. Fedora remains the reference platform.
-pkgname=open-mpv
-pkgver=0.1.4
+pkgname=kina
+pkgver=1.1.0
+provides=("open-mpv=$pkgver")
+conflicts=('open-mpv')
+replaces=('open-mpv')
 pkgrel=1
 pkgdesc='Minimal local photo and video viewer for Wayland'
 arch=('x86_64')
-url='https://github.com/TheRealShek/open-mpv'
+url='https://github.com/TheRealShek/kina'
 license=('MIT' 'Apache-2.0' 'Apache-2.0 WITH LLVM-exception' 'ISC' 'MPL-2.0' 'Unicode-3.0')
 depends=('gtk4>=4.22' 'glycin>=2.1' 'libheif' 'gstreamer' 'gst-plugin-gtk4'
          'gst-plugins-base' 'gst-plugins-good' 'gst-libav' 'libseccomp'
@@ -17,14 +20,11 @@ optdepends=('gst-plugins-bad: additional codecs and hardware decoding'
             'xdg-desktop-portal: desktop file chooser and Open With integration'
             'xdg-desktop-portal-gtk: GTK portal fallback on Hyprland')
 options=('!lto')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
-        'mime-aliases.patch')
-sha256sums=('f864cafef5ba199735864f4fe38b625c3b8950580bd7720745b091651cff671d'
-            'bd59584f4bebc8e3409d9eb910e8e9c45656bb003ff7c0d70ac0f1309b109d07')
+source=("kina-$pkgver.tar.gz")
+sha256sums=("${KINA_SOURCE_SHA256:?Set the checksum of the local source archive per docs/DISTRIBUTION.md}")
 
 prepare() {
     cd "$pkgname-$pkgver" || return
-    patch -Np1 -i "$srcdir/mime-aliases.patch"
     mkdir -p .cargo
     cargo vendor --locked vendor > .cargo/config.toml
 }
@@ -41,10 +41,10 @@ check() {
 
 package() {
     cd "$pkgname-$pkgver" || return
-    local app_id=io.github.TheRealShek.OpenMpv
+    local app_id=io.github.TheRealShek.Kina
     # Pacman owns these files. The source installer guards RPM destinations
     # and is deliberately not used for this native package.
-    install -Dm755 target/release/open-mpv "$pkgdir/usr/bin/open-mpv"
+    install -Dm755 target/release/kina "$pkgdir/usr/bin/kina"
     install -Dm644 "data/$app_id.svg" \
         "$pkgdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
     install -Dm644 "data/$app_id.metainfo.xml" \
@@ -52,6 +52,9 @@ package() {
     install -Dm644 "data/$app_id.desktop" \
         "$pkgdir/usr/share/applications/$app_id.desktop"
     sed -i 's|@BINDIR@|/usr/bin|g' "$pkgdir/usr/share/applications/$app_id.desktop"
+    ln -s kina "$pkgdir/usr/bin/open-mpv"
+    sed '/^\[Desktop Entry\]$/a NoDisplay=true' "$pkgdir/usr/share/applications/$app_id.desktop" \
+        | install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/io.github.TheRealShek.OpenMpv.desktop"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     if [[ -f data/icons/LICENSE.lucide ]]; then
         install -Dm644 data/icons/LICENSE.lucide \

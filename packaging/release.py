@@ -11,7 +11,8 @@ import subprocess
 import tempfile
 import tomllib
 
-RPM = 'open-mpv-fedora44-x86_64.rpm'
+RPM = 'kina-fedora44-x86_64.rpm'
+LEGACY_RPM = 'open-mpv-fedora44-x86_64.rpm'
 ASSETS = ('release-source.json', RPM, 'SHA256SUMS')
 
 
@@ -124,7 +125,7 @@ def upload(tag, commit, tag_sha, directory):
         item = json.loads(run(
             'gh', 'api', '--method', 'POST', f'repos/{os.environ["GH_REPO"]}/releases',
             '-f', f'tag_name={tag}', '-f', f'target_commitish={commit}',
-            '-f', f'name=open-mpv {tag[1:]}', '-F', 'draft=true',
+            '-f', f'name=Kina {tag[1:]}', '-F', 'draft=true',
             '-F', 'generate_release_notes=true'))
         require_draft(item)
         if item['tag_name'] != tag:
@@ -209,12 +210,13 @@ def predecessor(tag, directory):
             if item['draft'] or item['prerelease'] or item['tag_name'] == tag:
                 continue
             assets = list(pages(f'releases/{item["id"]}/assets'))
-            matches = [a for a in assets if a['name'] == RPM and a['state'] == 'uploaded']
+            matches = [a for a in assets if a['name'] in (RPM, LEGACY_RPM) and a['state'] == 'uploaded']
             if len(matches) != 1:
                 continue
             download(matches[0], path)
             name, evr = rpm_identity(path)
-            if name != candidate_name or not evr[2].endswith('.fc44'):
+            expected = ['open-mpv', candidate_name[1]] if matches[0]['name'] == LEGACY_RPM else candidate_name
+            if name != expected or not evr[2].endswith('.fc44'):
                 continue
             if rpm.labelCompare(evr, candidate_evr) >= 0:
                 continue

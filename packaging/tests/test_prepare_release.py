@@ -36,7 +36,7 @@ class PreparationTests(unittest.TestCase):
         old = tomllib.loads(self.files['Cargo.lock'])
         new = tomllib.loads(output['Cargo.lock'])
         for package in old['package']:
-            if package['name'] == 'open-mpv':
+            if package['name'] == 'kina':
                 package['version'] = '9.0.0'
         self.assertEqual(old, new)
         old_toml = tomllib.loads(self.files['Cargo.toml'])

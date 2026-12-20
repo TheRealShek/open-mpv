@@ -272,7 +272,7 @@ impl App {
                             Err(error) => {
                                 if !error.matches(gio::IOErrorEnum::Cancelled) {
                                     eprintln!(
-                                        "open-mpv: cannot query changed file {}: {error}",
+                                        "kina: cannot query changed file {}: {error}",
                                         snapshot_path.display()
                                     );
                                 }
@@ -529,8 +529,7 @@ mod tests {
     }
 
     fn folder_of(name: &str, files: &[&str]) -> (PathBuf, Folder) {
-        let dir =
-            std::env::temp_dir().join(format!("open-mpv-window-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kina-window-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for file in files {

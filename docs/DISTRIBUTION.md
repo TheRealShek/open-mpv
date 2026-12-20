@@ -9,7 +9,7 @@ only after the first corresponding GitHub Release has been published.
 
 A user should be able to:
 
-1. install open-mpv without installing Rust or compiling source;
+1. install Kina without installing Rust or compiling source;
 2. install a newer release through the same stable GitHub URL;
 3. remove it cleanly;
 4. choose whether it becomes the default viewer; and
@@ -41,7 +41,7 @@ the local transaction and rollback behavior; GitHub hosts the RPM.
 
 ## Options
 
-| Method | Installation and updates | Reach | Fit for open-mpv | Decision |
+| Method | Installation and updates | Reach | Fit for Kina | Decision |
 | --- | --- | --- | --- | --- |
 | RPM in GitHub Releases | One DNF URL; manual update | Fedora 44 x86-64 | Minimal maintenance for the current audience | Use now |
 | Fedora RPM in Copr | DNF repository and automatic updates | Fedora | Same RPM with repository maintenance | Add when requested |
@@ -59,7 +59,7 @@ development without requiring a package repository to be operated. DNF can
 install an HTTPS RPM directly and resolve its dependencies from Fedora.
 
 Every release uploads the same external asset name,
-`open-mpv-fedora44-x86_64.rpm`. GitHub's
+`kina-fedora44-x86_64.rpm`. GitHub's
 `releases/latest/download/<asset>` redirect therefore provides one install and
 update URL while the RPM retains its real version internally. GitHub is not a
 DNF repository: `dnf upgrade` cannot discover these releases, so the user must
@@ -92,10 +92,8 @@ exception, use a project-controlled Flatpak repository instead.
 ## Arch Linux and Omarchy
 
 An experimental native Arch recipe lives in
-[`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD). It builds the published
-0.1.4 source tag with a pinned SHA-256 checksum and a MIME-alias compatibility
-patch, not the current checkout. The patch recognizes equivalent DDS MIME names
-and registers both the legacy and current names for desktop integration.
+[`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD). It builds a local snapshot
+of the Kina sources. DDS aliases are now in the source tree.
 Use this package on Arch/Omarchy instead of converting the Fedora RPM.
 Pacman owns its files, dependencies and removal. No GNOME session is required
 by the recipe; GTK runs in the existing Wayland session.
@@ -110,11 +108,14 @@ outside the checkout:
 
 ```sh
 sudo pacman -S --needed base-devel
-mkdir -p ~/build/open-mpv
-cp packaging/arch/PKGBUILD packaging/arch/*.patch ~/build/open-mpv/
-cd ~/build/open-mpv
+build=$(mktemp -d)
+cp packaging/arch/PKGBUILD "$build/"
+tar --transform='s,^,kina-1.1.0/,' -czf "$build/kina-1.1.0.tar.gz" \
+    Cargo.toml Cargo.lock build.rs src data docs LICENSE README.md install.sh
+cd "$build"
+export KINA_SOURCE_SHA256=$(sha256sum kina-1.1.0.tar.gz | cut -d' ' -f1)
 makepkg --syncdeps
-sudo pacman -U ./open-mpv-0.1.4-1-x86_64.pkg.tar.zst
+sudo pacman -U ./kina-1.1.0-1-x86_64.pkg.tar.zst
 ```
 
 An existing rustup-managed stable Rust toolchain also works; do not replace it
@@ -143,16 +144,16 @@ compositor configuration. Check video display support with:
 gst-inspect-1.0 gtk4paintablesink
 ```
 
-Close an existing open-mpv instance before testing the newly installed build.
-Launch `open-mpv /path/to/photo.jpg`, or choose open-mpv in your file manager's
+Close an existing Kina instance before testing the newly installed build.
+Launch `kina /path/to/photo.jpg`, or choose Kina in your file manager's
 Open With menu. Installation does not change default applications. If an old
 source installation exists under `~/.local`, inspect its binary and desktop
 launcher first: it can shadow the package. The Fedora source uninstall script
 requires RPM tooling; do not use it to remove pacman-owned files.
 
-For updates, use the revised recipe for the next released tag and rebuild;
+For updates, create a fresh snapshot and rebuild;
 `pacman -Syu` cannot discover updates to this local package. Remove it with
-`sudo pacman -R open-mpv`; configuration and media are retained.
+`sudo pacman -R kina`; configuration and media are retained.
 
 Before claiming this environment is supported, test launcher/Open With,
 single-instance forwarding, file/folder choosers and handoff, image/animation/SVG
@@ -164,20 +165,15 @@ Verify install, reinstall/update and removal, software decoding and the actual
 hardware path, and measure the requirements' startup and PSS limits.
 
 After building this checkout, run the targeted idle check in a Hyprland session
-with no other open-mpv instance. It uses `ffmpeg`, `hyprctl` and `wtype`, creates
+with no other Kina instance. It uses `ffmpeg`, `hyprctl` and `wtype`, creates
 a temporary local video and isolated `loop=no` configuration, and checks that
 playback inhibits idle while pause, natural end and exit release it. Seeking
 after natural end keeps the video paused until playback is requested again,
 and looping playback stays inhibited:
 
 ```sh
-python3 packaging/arch/check-idle.py target/release/open-mpv
+python3 packaging/arch/check-idle.py target/release/kina
 ```
-
-The current local package recipe still builds the published 0.1.4 tag. These
-source changes enter that recipe when the next release is tagged and its version
-and checksum are updated. A checkout build and an installed 0.1.4 package are
-different binaries; close the installed instance before testing the checkout.
 
 On 20 September 2026, the patched 0.1.4 package passed all 192 default release
 tests on Omarchy x86-64 (GTK 4.22.4, Glycin 2.1.5 and GStreamer 1.28.6).
@@ -195,19 +191,20 @@ per-user desktop launcher. RPM installation never deletes home-directory
 files. Identify the installation before removing anything:
 
 ```sh
-type -a open-mpv
-command -v open-mpv
-rg '^Exec=' ~/.local/share/applications/io.github.TheRealShek.OpenMpv.desktop
+type -a kina
+command -v kina
+rg '^Exec=' ~/.local/share/applications/io.github.TheRealShek.Kina.desktop
 ```
 
 A missing per-user launcher is normal. Also inspect
 `${XDG_DATA_HOME:-$HOME/.local/share}/applications` if you use a custom XDG data
-location, and `dev.thakur.OpenMpv.desktop` for pre-release source installations.
+location, `io.github.TheRealShek.OpenMpv.desktop` for open-mpv,
+and `dev.thakur.OpenMpv.desktop` for pre-release source installations.
 An absolute `Exec=` path identifies the old source prefix. Use the prefix you
 actually installed, which may differ from the current command found on PATH.
 Do not delete unknown launchers or binaries just because their names match.
 
-1. Close open-mpv completely so single-instance activation cannot send requests
+1. Close Kina completely so single-instance activation cannot send requests
    to an already-running source build. From the current source checkout, remove
    the known previous source installation with its correct prefix:
 
@@ -224,24 +221,24 @@ Do not delete unknown launchers or binaries just because their names match.
 2. Install the RPM using the existing stable URL:
 
    ```sh
-   sudo dnf install https://github.com/TheRealShek/open-mpv/releases/latest/download/open-mpv-fedora44-x86_64.rpm
+   sudo dnf install https://github.com/TheRealShek/kina/releases/latest/download/kina-fedora44-x86_64.rpm
    ```
 
 3. Open a fresh terminal (or run `rehash` in zsh), then verify the executable:
 
    ```sh
-   command -v open-mpv
-   rpm -qf "$(command -v open-mpv)"
-   rpm -V open-mpv
-   rg '^Exec=' /usr/share/applications/io.github.TheRealShek.OpenMpv.desktop
+   command -v kina
+   rpm -qf "$(command -v kina)"
+   rpm -V kina
+   rg '^Exec=' /usr/share/applications/io.github.TheRealShek.Kina.desktop
    ```
 
-   The command should resolve to `/usr/bin/open-mpv`, owned by the `open-mpv`
+   The command should resolve to `/usr/bin/kina`, owned by the `kina`
    RPM, and the system launcher should use `/usr/bin`. Confirm that no old
    per-user launcher with the same application ID remains. If GNOME still shows
    an old launcher, sign out and back in after removing the known source copy.
-4. Launch from GNOME and inspect `readlink /proc/$(pgrep -n -x open-mpv)/exe`;
-   it should show `/usr/bin/open-mpv`. Close the app, launch from the terminal
+4. Launch from GNOME and inspect `readlink /proc/$(pgrep -n -x kina)/exe`;
+   it should show `/usr/bin/kina`. Close the app, launch from the terminal
    with a local media file, and repeat that check. Confirm your existing
    configuration and chosen default associations still apply.
 
@@ -254,14 +251,18 @@ Repeated uninstallation remains safe when unowned files are already absent.
 
 ## Permanent application ID
 
-The permanent ID is `io.github.TheRealShek.OpenMpv`. GTK uses it for D-Bus
+The permanent ID is `io.github.TheRealShek.Kina`. GTK uses it for D-Bus
 single-instance identity, and the desktop entry, icon, AppStream metadata and
-any future Flatpak must match it. The repository's `open-mpv` spelling may
-require separate ownership proof, but a hyphenated ID is avoided because GLib
-discourages hyphens in application IDs.
+any future Flatpak must match it.
 
-Keep this ID stable after public packaging; changing it would strand desktop,
-MIME and package data under the old identity.
+Kina replaces open-mpv. A hidden `io.github.TheRealShek.OpenMpv.desktop`
+entry launches Kina for existing MIME associations. The `open-mpv` command
+links to `kina`. Both routes use the new ID. Leave user defaults untouched.
+Close a running old build before upgrading because its D-Bus ID is different.
+Fedora packages obsolete the former package, and the local Arch package
+declares a replacement and conflict. To roll back across the rename, remove
+Kina and install the previous open-mpv package. Keep the old configuration
+for rollback. See [Configuration](CONFIGURATION.md) for precedence.
 
 ## Release and update model
 
@@ -385,7 +386,7 @@ secure offline backup and rotate the automation key before it expires.
 
 When provisioning or rotating the key, register the complete public file at
 [GitHub → New GPG key](https://github.com/settings/gpg/new), titled
-`open-mpv release signing`. This is a one-time browser action; routine releases
+`kina release signing`. This is a one-time browser action; routine releases
 need no terminal. The current maintainer CLI token cannot perform this
 account-level registration because it lacks `admin:gpg_key`. The current key
 successfully signed the v0.1.3 preparation merge on 9 September 2026.
@@ -441,10 +442,12 @@ Rebuilding or replacing assets requires renewed author validation even at the
 same commit. Never recover by deleting or changing a published release.
 
 Upgrade/downgrade testing examines all published stable releases, downloads
-matching Fedora 44 x86-64 RPMs, and chooses the highest package epoch/version/
+matching Kina and open-mpv Fedora 44 x86-64 RPMs, and chooses the highest package epoch/version/
 release strictly below the candidate using native RPM comparison. Equal,
 newer and incompatible packages are excluded. The run explicitly reports when
 no predecessor exists and skips only that upgrade/downgrade portion.
+Across the rename, test rollback by removing Kina and reinstalling open-mpv.
+DNF downgrade applies only when both packages are named `kina`.
 
 ## Immutable publication checklist
 
@@ -475,9 +478,9 @@ published version to correct it: use a new version.
    ```sh
    # Set this to the version just published; run beside its downloaded assets.
    tag=v0.1.3
-   gh release verify "$tag" --repo TheRealShek/open-mpv
-   gh release verify-asset "$tag" open-mpv-fedora44-x86_64.rpm --repo TheRealShek/open-mpv
-   gh release verify-asset "$tag" SHA256SUMS --repo TheRealShek/open-mpv
+   gh release verify "$tag" --repo TheRealShek/kina
+   gh release verify-asset "$tag" kina-fedora44-x86_64.rpm --repo TheRealShek/kina
+   gh release verify-asset "$tag" SHA256SUMS --repo TheRealShek/kina
    ```
 
 5. When publishing the new latest stable release, download the stable URL and
@@ -486,8 +489,8 @@ published version to correct it: use a new version.
 
    ```sh
    curl --fail --location --output latest.rpm \
-     https://github.com/TheRealShek/open-mpv/releases/latest/download/open-mpv-fedora44-x86_64.rpm
-   cmp open-mpv-fedora44-x86_64.rpm latest.rpm
+     https://github.com/TheRealShek/kina/releases/latest/download/kina-fedora44-x86_64.rpm
+   cmp kina-fedora44-x86_64.rpm latest.rpm
    ```
 
 On 10 September 2026, published **v0.1.3** was verified immutable with

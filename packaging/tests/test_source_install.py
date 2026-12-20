@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).parents[2]
-APP = 'io.github.TheRealShek.OpenMpv'
+APP = 'io.github.TheRealShek.Kina'
 
 
 class SourceInstallTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class SourceInstallTests(unittest.TestCase):
         shutil.copytree(ROOT / 'data', self.repo / 'data')
         (self.repo / 'packaging').mkdir()
         shutil.copy(ROOT / 'packaging/source-ownership.sh', self.repo / 'packaging/source-ownership.sh')
-        binary = self.repo / 'target/release/open-mpv'
+        binary = self.repo / 'target/release/kina'
         binary.parent.mkdir(parents=True)
         binary.write_text('#!/bin/sh\nexit 0\n')
         binary.chmod(0o755)
@@ -50,7 +50,7 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
         return result
 
     def test_per_user_and_repeated_uninstall_preserve_configuration(self):
-        config = self.home / '.config/open-mpv/config'
+        config = self.home / '.config/kina/kina.conf'
         config.parent.mkdir(parents=True)
         config.write_text('user settings')
         associations = self.home / '.config/mimeapps.list'
@@ -58,23 +58,46 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
         self.invoke('install.sh', '--no-build')
         launcher = self.prefix / f'share/applications/{APP}.desktop'
         self.assertIn(str(self.prefix / 'bin'), launcher.read_text())
-        icon_license = self.prefix / 'share/licenses/open-mpv/LICENSE.lucide'
+        icon_license = self.prefix / 'share/licenses/kina/LICENSE.lucide'
         self.assertEqual(icon_license.read_bytes(), (ROOT / 'data/icons/LICENSE.lucide').read_bytes())
         self.invoke('uninstall.sh')
         self.invoke('uninstall.sh')
         self.assertFalse(launcher.exists())
-        self.assertFalse((self.prefix / 'bin/open-mpv').exists())
+        self.assertFalse((self.prefix / 'bin/kina').exists())
         self.assertFalse(icon_license.exists())
         self.assertEqual(config.read_text(), 'user settings')
         self.assertEqual(associations.read_text(), 'user defaults')
 
+    def test_old_defaults_and_command_still_launch_kina(self):
+        old = 'io.github.TheRealShek.OpenMpv'
+        launcher = self.prefix / f'share/applications/{old}.desktop'
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text('old desktop entry')
+        command = self.prefix / 'bin/open-mpv'
+        command.parent.mkdir()
+        command.write_text('old binary')
+
+        self.env['RPM_OWNED'] = str(launcher)
+        self.invoke('install.sh', '--no-build', success=False)
+        self.assertEqual(command.read_text(), 'old binary')
+        del self.env['RPM_OWNED']
+
+        self.invoke('install.sh', '--no-build')
+        self.assertEqual(command.readlink(), Path('kina'))
+        self.assertIn('NoDisplay=true', launcher.read_text())
+        self.assertIn(f'Exec={self.prefix}/bin/kina %f', launcher.read_text())
+        self.assertNotIn('NoDisplay=', (launcher.parent / f'{APP}.desktop').read_text())
+        self.invoke('uninstall.sh')
+        self.assertFalse(command.is_symlink())
+        self.assertFalse(launcher.exists())
+
     def test_late_conflict_prevents_all_writes_and_removals(self):
         self.invoke('install.sh', '--no-build')
-        binary = self.prefix / 'bin/open-mpv'
+        binary = self.prefix / 'bin/kina'
         binary.write_text('old build')
         for name in ('LICENSE', 'LICENSE.lucide'):
             with self.subTest(license=name):
-                self.env['RPM_OWNED'] = str(self.prefix / 'share/licenses/open-mpv' / name)
+                self.env['RPM_OWNED'] = str(self.prefix / 'share/licenses/kina' / name)
                 result = self.invoke('install.sh', '--no-build', success=False)
                 self.assertIn('DNF', result.stderr)
                 self.invoke('uninstall.sh', success=False)
@@ -85,12 +108,12 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
         prefix = self.root / 'custom'
         self.invoke('install.sh', '--no-build', '--prefix', str(prefix))
         self.invoke('uninstall.sh', '--prefix', str(prefix))
-        self.env['RPM_OWNED'] = '/usr/bin/open-mpv'
+        self.env['RPM_OWNED'] = '/usr/bin/kina'
         stage = self.root / 'stage'
         self.invoke('install.sh', '--no-build', '--prefix', '/usr', '--destdir', str(stage))
-        self.assertTrue((stage / 'usr/bin/open-mpv').exists())
-        self.assertTrue((stage / 'usr/share/licenses/open-mpv/LICENSE.lucide').exists())
-        self.env['RPM_OWNED'] = str(stage / 'usr/bin/open-mpv')
+        self.assertTrue((stage / 'usr/bin/kina').exists())
+        self.assertTrue((stage / 'usr/share/licenses/kina/LICENSE.lucide').exists())
+        self.env['RPM_OWNED'] = str(stage / 'usr/bin/kina')
         self.invoke('install.sh', '--no-build', '--prefix', '/usr', '--destdir', str(stage), success=False)
 
     def test_alias_and_missing_owned_destination_are_protected(self):
@@ -98,7 +121,7 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
         actual.mkdir()
         alias = self.root / 'alias'
         alias.symlink_to(actual, target_is_directory=True)
-        self.env['RPM_OWNED'] = str(actual / 'bin/open-mpv')
+        self.env['RPM_OWNED'] = str(actual / 'bin/kina')
         self.invoke('install.sh', '--no-build', '--prefix', str(alias), success=False)
         self.assertFalse((actual / 'bin').exists())
         self.invoke('uninstall.sh', '--prefix', str(alias), success=False)
@@ -111,11 +134,11 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
     def test_staged_symlink_cannot_write_to_owned_live_file(self):
         live = self.root / 'live'
         live.mkdir()
-        binary = live / 'open-mpv'
+        binary = live / 'kina'
         binary.write_text('packaged binary')
         stage = self.root / 'stage'
         (stage / 'usr/bin').mkdir(parents=True)
-        (stage / 'usr/bin/open-mpv').symlink_to(binary)
+        (stage / 'usr/bin/kina').symlink_to(binary)
         self.env['RPM_OWNED'] = str(binary)
         self.invoke('install.sh', '--no-build', '--prefix', '/usr', '--destdir', str(stage), success=False)
         self.assertEqual(binary.read_text(), 'packaged binary')
@@ -123,7 +146,7 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
 
     def test_owned_desktop_cache_stops_install_and_uninstall(self):
         self.invoke('install.sh', '--no-build')
-        binary = self.prefix / 'bin/open-mpv'
+        binary = self.prefix / 'bin/kina'
         binary.write_text('existing build')
         for name in ('applications/mimeinfo.cache', 'icons/hicolor/icon-theme.cache'):
             with self.subTest(cache=name):

@@ -1,9 +1,10 @@
 #!/bin/sh
-# Build and install open-mpv. Packaging can stage an existing release build
+# Build and install Kina. Packaging can stage an existing release build
 # with --no-build --prefix /usr --destdir <buildroot>.
 set -eu
 
-APP_ID="io.github.TheRealShek.OpenMpv"
+APP_ID="io.github.TheRealShek.Kina"
+OLD_ID="io.github.TheRealShek.OpenMpv"
 LEGACY_APP_ID="dev.thakur.OpenMpv"
 SRC_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 PREFIX="${HOME}/.local"
@@ -18,8 +19,8 @@ Usage: ./install.sh [OPTIONS]
 Options:
   --prefix PATH     Installation prefix (default: ~/.local)
   --destdir PATH    Stage files below PATH for packaging
-  --no-build        Install the existing target/release/open-mpv binary
-  --set-default     Make open-mpv the default for supported media
+  --no-build        Install the existing target/release/kina binary
+  --set-default     Make Kina the default for supported media
   -h, --help        Show this help
 EOF
 }
@@ -81,7 +82,7 @@ BIN_DIR="${DESTDIR}${INSTALL_BIN_DIR}"
 APP_DIR="${DESTDIR}${INSTALL_DATA_DIR}/applications"
 ICON_DIR="${DESTDIR}${INSTALL_DATA_DIR}/icons/hicolor/scalable/apps"
 METAINFO_DIR="${DESTDIR}${INSTALL_DATA_DIR}/metainfo"
-LICENSE_DIR="${DESTDIR}${INSTALL_DATA_DIR}/licenses/open-mpv"
+LICENSE_DIR="${DESTDIR}${INSTALL_DATA_DIR}/licenses/kina"
 
 # Preflight every write/removal before building or changing installed files.
 # shellcheck source=packaging/source-ownership.sh
@@ -92,13 +93,13 @@ if [ "$BUILD" = true ]; then
     cargo build --release --locked --manifest-path "${SRC_DIR}/Cargo.toml"
 fi
 
-if [ ! -x "${SRC_DIR}/target/release/open-mpv" ]; then
-    echo "target/release/open-mpv does not exist; build it or omit --no-build" >&2
+if [ ! -x "${SRC_DIR}/target/release/kina" ]; then
+    echo "target/release/kina does not exist; build it or omit --no-build" >&2
     exit 1
 fi
 
 mkdir -p "${BIN_DIR}" "${APP_DIR}" "${ICON_DIR}" "${METAINFO_DIR}" "${LICENSE_DIR}"
-install -m 755 "${SRC_DIR}/target/release/open-mpv" "${BIN_DIR}/open-mpv"
+install -m 755 "${SRC_DIR}/target/release/kina" "${BIN_DIR}/kina"
 install -m 644 "${SRC_DIR}/data/${APP_ID}.svg" "${ICON_DIR}/${APP_ID}.svg"
 install -m 644 "${SRC_DIR}/data/${APP_ID}.metainfo.xml" \
     "${METAINFO_DIR}/${APP_ID}.metainfo.xml"
@@ -108,10 +109,19 @@ sed "s|@BINDIR@|${INSTALL_BIN_DIR}|" "${SRC_DIR}/data/${APP_ID}.desktop" \
     > "${APP_DIR}/${APP_ID}.desktop"
 chmod 644 "${APP_DIR}/${APP_ID}.desktop"
 
+# Keep existing MIME defaults working without a second launcher.
+ln -sfnT kina "${BIN_DIR}/open-mpv"
+sed '/^\[Desktop Entry\]$/a NoDisplay=true' "${APP_DIR}/${APP_ID}.desktop" |
+    install -m 644 /dev/stdin "${APP_DIR}/${OLD_ID}.desktop"
+
 # Remove the pre-release application ID so upgrading an existing source
 # install does not leave a duplicate launcher behind.
-rm -f "${APP_DIR}/${LEGACY_APP_ID}.desktop" \
+rm -f "${ICON_DIR}/${OLD_ID}.svg" "${METAINFO_DIR}/${OLD_ID}.metainfo.xml" \
+    "${APP_DIR}/${LEGACY_APP_ID}.desktop" \
     "${ICON_DIR}/${LEGACY_APP_ID}.svg"
+
+rm -f "${DESTDIR}${INSTALL_DATA_DIR}/licenses/open-mpv/LICENSE" "${DESTDIR}${INSTALL_DATA_DIR}/licenses/open-mpv/LICENSE.lucide"
+rmdir "${DESTDIR}${INSTALL_DATA_DIR}/licenses/open-mpv" 2>/dev/null || true
 
 if [ -z "$DESTDIR" ]; then
     update-desktop-database "${INSTALL_DATA_DIR}/applications" 2>/dev/null || true
@@ -133,7 +143,7 @@ if [ "$SET_DEFAULT" = true ]; then
     done
 fi
 
-echo "Installed ${BIN_DIR}/open-mpv."
+echo "Installed ${BIN_DIR}/kina."
 if [ "$SET_DEFAULT" = false ] && [ -z "$DESTDIR" ]; then
-    echo "Default applications were unchanged; use --set-default to select open-mpv for supported media."
+    echo "Default applications were unchanged; use --set-default to select Kina for supported media."
 fi

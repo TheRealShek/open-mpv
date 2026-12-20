@@ -274,7 +274,7 @@ fn trash_sync(path: &Path) -> Result<Option<TrashedFile>, TrashError> {
     });
     if receipt.is_none() {
         eprintln!(
-            "open-mpv: moved {} to trash, but could not identify its exact Undo entry",
+            "kina: moved {} to trash, but could not identify its exact Undo entry",
             path.display()
         );
     }
@@ -327,7 +327,7 @@ pub fn restore(receipt: &TrashedFile) -> Result<(), RestoreError> {
         return Err(RestoreError::NotFound(orig.clone()));
     }
     let staging = tempfile::Builder::new()
-        .prefix(".open-mpv-restore-")
+        .prefix(".kina-restore-")
         .tempdir_in(receipt.file.parent().unwrap_or(Path::new("/")))
         .map_err(|source| RestoreError::Move {
             path: orig.clone(),
@@ -384,14 +384,14 @@ pub fn restore(receipt: &TrashedFile) -> Result<(), RestoreError> {
             // Only the exact metadata we retained is eligible for cleanup.
             if let Err(error) = std::fs::remove_file(&info) {
                 eprintln!(
-                    "open-mpv: restored {}, but could not remove trash metadata: {error}",
+                    "kina: restored {}, but could not remove trash metadata: {error}",
                     orig.display()
                 );
                 let _ = staging.keep();
             }
         } else if let Err(error) = rename_no_replace(&info, &receipt.info) {
             eprintln!(
-                "open-mpv: restored {}, but could not return replaced trash metadata: {error}; preserved at {}",
+                "kina: restored {}, but could not return replaced trash metadata: {error}; preserved at {}",
                 orig.display(),
                 info.display()
             );
@@ -690,7 +690,7 @@ impl AtomicReplacement {
             ));
         }
         let prefix = format!(
-            ".{}.open-mpv-",
+            ".{}.kina-",
             target.file_name().unwrap_or_default().to_string_lossy()
         );
         let temp = tempfile::Builder::new().prefix(&prefix).tempfile_in(dir)?;
@@ -831,10 +831,7 @@ mod tests {
     /// Temp dir on the home filesystem — the freedesktop trash does not
     /// accept files from tmpfs without a mount-level trash dir.
     fn home_tempdir(name: &str) -> PathBuf {
-        let dir = glib::home_dir().join(format!(
-            ".cache/open-mpv-test-{name}-{}",
-            std::process::id()
-        ));
+        let dir = glib::home_dir().join(format!(".cache/kina-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1382,7 +1379,7 @@ mod tests {
 
     #[test]
     fn atomic_write_replaces_content() {
-        let dir = std::env::temp_dir().join(format!("open-mpv-fileops-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kina-fileops-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("img.png");
         std::fs::write(&target, b"old").unwrap();
@@ -1413,7 +1410,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("img.png");
         let decoy = dir.path().join("decoy");
-        let old_temp = dir.path().join(".img.png.open-mpv-tmp");
+        let old_temp = dir.path().join(".img.png.kina-tmp");
         std::fs::write(&target, b"old").unwrap();
         std::fs::write(&decoy, b"guard").unwrap();
         std::os::unix::fs::symlink(&decoy, &old_temp).unwrap();
@@ -1443,7 +1440,7 @@ mod tests {
             .unwrap();
         let xattrs_supported = rustix::fs::setxattr(
             &target,
-            "user.open-mpv-test",
+            "user.kina-test",
             b"kept",
             rustix::fs::XattrFlags::empty(),
         )
@@ -1467,9 +1464,9 @@ mod tests {
         if xattrs_supported {
             let file = File::open(&target).unwrap();
             let mut empty = [0_u8; 0];
-            let len = rustix::fs::fgetxattr(&file, "user.open-mpv-test", &mut empty).unwrap();
+            let len = rustix::fs::fgetxattr(&file, "user.kina-test", &mut empty).unwrap();
             let mut value = vec![0; len];
-            let len = rustix::fs::fgetxattr(&file, "user.open-mpv-test", &mut value).unwrap();
+            let len = rustix::fs::fgetxattr(&file, "user.kina-test", &mut value).unwrap();
             value.truncate(len);
             assert_eq!(value, b"kept");
         } else {
@@ -1479,8 +1476,7 @@ mod tests {
 
     #[test]
     fn atomic_write_cleans_up_on_failure() {
-        let dir =
-            std::env::temp_dir().join(format!("open-mpv-fileops-fail-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kina-fileops-fail-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // Renaming over a directory fails after the temp file is written.
         let target = dir.join("occupied");

@@ -3,8 +3,8 @@
 set -eu
 
 SRC_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-SPEC_FILE="${SRC_DIR}/packaging/fedora/open-mpv.spec"
-METAINFO_FILE="${SRC_DIR}/data/io.github.TheRealShek.OpenMpv.metainfo.xml"
+SPEC_FILE="${SRC_DIR}/packaging/fedora/kina.spec"
+METAINFO_FILE="${SRC_DIR}/data/io.github.TheRealShek.Kina.metainfo.xml"
 OUTPUT_DIR="${SRC_DIR}/dist"
 EXPECTED_TAG=${1:-}
 
@@ -33,9 +33,9 @@ if [ -n "$EXPECTED_TAG" ] && [ "$EXPECTED_TAG" != "v${VERSION}" ]; then
     exit 1
 fi
 
-BUILD_DIR=$(mktemp -d /tmp/open-mpv-rpm.XXXXXX)
+BUILD_DIR=$(mktemp -d /tmp/kina-rpm.XXXXXX)
 trap 'rm -rf -- "$BUILD_DIR"' EXIT HUP INT TERM
-SOURCE_ROOT="${BUILD_DIR}/open-mpv-${VERSION}"
+SOURCE_ROOT="${BUILD_DIR}/kina-${VERSION}"
 RPM_ROOT="${BUILD_DIR}/rpmbuild"
 
 mkdir -p "${SOURCE_ROOT}" "${SOURCE_ROOT}/.cargo" \
@@ -49,10 +49,10 @@ tar -C "${SRC_DIR}" --exclude=.git --exclude=dist --exclude=target -cf - . \
     cargo vendor --quiet --locked --versioned-dirs vendor > .cargo/config.toml
 )
 tar -C "${BUILD_DIR}" -czf \
-    "${RPM_ROOT}/SOURCES/open-mpv-${VERSION}.tar.gz" \
-    "open-mpv-${VERSION}"
+    "${RPM_ROOT}/SOURCES/kina-${VERSION}.tar.gz" \
+    "kina-${VERSION}"
 
-if [ "${OPEN_MPV_RPMBUILD_NODEPS:-0}" = 1 ]; then
+if [ "${KINA_RPMBUILD_NODEPS:-0}" = 1 ]; then
     # Useful in an unprivileged development environment where a declared
     # BuildRequires tool is supplied through PATH instead of the RPM database.
     rpmbuild -ba "${SPEC_FILE}" --nodeps --define "_topdir ${RPM_ROOT}"
@@ -61,17 +61,17 @@ else
 fi
 
 RPM_FILE=$(find "${RPM_ROOT}/RPMS/x86_64" -maxdepth 1 -type f \
-    -name 'open-mpv-*.x86_64.rpm' -print -quit)
+    -name 'kina-*.x86_64.rpm' -print -quit)
 if [ -z "$RPM_FILE" ]; then
     echo "rpmbuild did not produce the expected x86-64 package" >&2
     exit 1
 fi
 
 mkdir -p "${OUTPUT_DIR}"
-install -m 644 "$RPM_FILE" "${OUTPUT_DIR}/open-mpv-fedora44-x86_64.rpm"
+install -m 644 "$RPM_FILE" "${OUTPUT_DIR}/kina-fedora44-x86_64.rpm"
 (
     cd "${OUTPUT_DIR}"
-    sha256sum open-mpv-fedora44-x86_64.rpm > SHA256SUMS
+    sha256sum kina-fedora44-x86_64.rpm > SHA256SUMS
 )
 
-echo "Built ${OUTPUT_DIR}/open-mpv-fedora44-x86_64.rpm"
+echo "Built ${OUTPUT_DIR}/kina-fedora44-x86_64.rpm"

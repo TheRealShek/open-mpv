@@ -1,6 +1,6 @@
-# open-mpv
+# Kina
 
-open-mpv is a fast, simple photo and video viewer for GNOME. Open a file and
+Kina is a fast, simple photo and video viewer for GNOME. Open a file and
 browse the photos and videos in its folder, all in one window. Move the
 pointer when you need the controls; they stay out of the way while you view.
 
@@ -9,8 +9,8 @@ to manage, and no tracking or network access.
 
 <p align="center">
   <img
-    src="docs/assets/open-mpv.webp"
-    alt="open-mpv showing a photo with its controls visible"
+    src="docs/assets/kina.webp"
+    alt="Kina showing a photo with its controls visible"
     width="760"
   >
 </p>
@@ -33,6 +33,10 @@ when you choose to save a rotation, move them to trash or restore them.
 
 ## Install
 
+Kina was previously called open-mpv. Close the old app before upgrading.
+The old command and file associations still launch Kina. Existing
+[settings](docs/CONFIGURATION.md) work without moving any files.
+
 Currently supported on **Fedora 44 Workstation, GNOME, Wayland and x86-64**.
 For Arch Linux and Omarchy on Hyprland, use the experimental
 [native Arch package instructions](docs/DISTRIBUTION.md#arch-linux-and-omarchy).
@@ -42,10 +46,12 @@ Other environments have not completed the full support checklist.
 
 Previously installed from source? Follow the [source-to-RPM migration guide](docs/DISTRIBUTION.md#migrate-a-source-installation-to-rpm) first so an old binary or desktop launcher does not hide the RPM.
 
-Install the latest release:
+The following command applies once the first Kina RPM is published.
+Until then, use the [source build](CONTRIBUTING.md#build-from-source)
+or the [latest open-mpv release](https://github.com/TheRealShek/kina/releases/latest).
 
 ```sh
-sudo dnf install https://github.com/TheRealShek/open-mpv/releases/latest/download/open-mpv-fedora44-x86_64.rpm
+sudo dnf install https://github.com/TheRealShek/kina/releases/latest/download/kina-fedora44-x86_64.rpm
 ```
 
 To update, run the same command when a new release is available. Updates are
@@ -54,17 +60,17 @@ manual: the usual `dnf upgrade` command will not find new GitHub releases.
 To uninstall:
 
 ```sh
-sudo dnf remove open-mpv
+sudo dnf remove kina
 ```
 
-Installing open-mpv leaves your default apps unchanged. To use it as the
+Installing Kina leaves your default apps unchanged. To use it as the
 default for a file type, right-click a file in Files, choose **Open With**,
-then select open-mpv as the default.
+then select Kina as the default.
 
 ## Open a photo or video
 
-Start open-mpv and choose **Open File** or **Open Folder**. You can also open a
-file with open-mpv from Files, or drag one into the window.
+Start Kina and choose **Open File** or **Open Folder**. You can also open a
+file with Kina from Files, or drag one into the window.
 
 Opening a file lets you browse the other supported photos and videos in the
 same folder. Opening a folder starts with its first supported file.
@@ -105,9 +111,9 @@ already navigated or opened another session.
 If you prefer the terminal:
 
 ```sh
-open-mpv ~/Pictures/photo.jpg
-open-mpv ~/Videos/video.mp4
-open-mpv ~/Pictures
+kina ~/Pictures/photo.jpg
+kina ~/Videos/video.mp4
+kina ~/Pictures
 ```
 
 ## Controls
@@ -174,7 +180,7 @@ play automatically and loop. Press `Space` or the play/pause button to pause
 an animation and resume from the same frame.
 
 **Videos:** MP4, MKV, WebM, MOV and AVI. Playback depends on the codecs installed
-on your system. open-mpv uses hardware decoding when compatible hardware and
+on your system. Kina uses hardware decoding when compatible hardware and
 drivers are available.
 
 ## Make it yours
@@ -194,7 +200,7 @@ video support, understand configuration failures, and capture crash backtraces. 
 Files, you can read its logs with:
 
 ```sh
-journalctl -b _COMM=open-mpv
+journalctl -b _COMM=kina
 ```
 
 ## Contributing

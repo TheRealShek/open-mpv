@@ -1,28 +1,32 @@
 # Configuration
 
-open-mpv works without a configuration file. Create one only when you want a
+Kina works without a configuration file. Create one only when you want a
 different default every time the app starts. You do not need to copy every
 setting: add only the lines for the behavior you want to change.
 
 Use the in-app controls when a change is temporary, such as zooming one image,
 changing one video's volume or selecting a subtitle track. Use this file when
-you want open-mpv to make the same choice again on its next launch.
+you want Kina to make the same choice again on its next launch.
 
-Settings are loaded when the open-mpv process starts. After editing the file,
-quit every open-mpv window and open the app again.
+Settings are loaded when the Kina process starts. After editing the file,
+quit every Kina window and open the app again.
 
 ## Create the file
 
 The optional configuration file is:
 
 ```text
-~/.config/open-mpv/open-mpv.conf
+~/.config/kina/kina.conf
 ```
+
+If this file is absent, Kina reads the previous `~/.config/open-mpv/open-mpv.conf`.
+It never rewrites or merges the two files. To migrate, copy your old settings
+to the new path. Both paths respect `XDG_CONFIG_HOME`.
 
 Create its directory if it does not exist:
 
 ```sh
-mkdir -p ~/.config/open-mpv
+mkdir -p ~/.config/kina
 ```
 
 The format uses one `key = value` assignment per line. Spaces around `=` are
@@ -53,7 +57,7 @@ bind = q none
 ```
 
 Unknown settings, invalid values, keys that GTK cannot read and unknown action
-names produce a warning but do not prevent open-mpv from starting. See the
+names produce a warning but do not prevent Kina from starting. See the
 [README troubleshooting section](../README.md#troubleshooting) to find those
 messages.
 
@@ -88,7 +92,7 @@ current folder.
 ### Video defaults
 
 These are defaults for video playback. Playback controls can still change
-volume, mute state and subtitles during the current open-mpv session.
+volume, mute state and subtitles during the current Kina session.
 
 | Setting | Default | Use it when | Values and effect |
 | --- | --- | --- | --- |
@@ -111,7 +115,7 @@ cost of decoding nearby images again when you reach them.
 
 ## Custom key bindings
 
-A binding has a GTK key name followed by an open-mpv action:
+A binding has a GTK key name followed by a Kina action:
 
 ```text
 bind = <key> <action>
@@ -128,7 +132,7 @@ Common key forms include:
 - Named keys: `Delete`, `Page_Down`, `bracketright`
 - Modifiers: `<Shift>d`, `<Control>o`, `<Control><Shift>o`
 
-Press `?` in open-mpv to see the active shortcuts after configuration is
+Press `?` in Kina to see the active shortcuts after configuration is
 applied.
 
 Focused controls handle their native keys before Viewer shortcuts. For example,
@@ -149,7 +153,7 @@ help instead of operating on the media. Control/Alt/Super shortcuts remain avail
 | External handoff | `show-in-files`, `open-with` |
 | File and session | `save`, `trash`, `undo`, `help`, `close`, `escape` |
 
-The contextual arrow actions preserve open-mpv's normal behavior: horizontal
+The contextual arrow actions preserve Kina's normal behavior: horizontal
 arrows navigate unless the media is zoomed and can be panned, while vertical
 arrows adjust video volume unless they can pan the media. Use `next`, `prev`,
 `volume-up` or `volume-down` when you want only the named behavior.
@@ -176,6 +180,6 @@ Other actions whose names may not be self-explanatory:
 
 ## Return to defaults
 
-Remove a setting's line to restore only that setting's default. Remove the
-whole `open-mpv.conf` file to restore every default. Restart open-mpv after
+Remove a setting's line to restore only that setting's default. Use an empty
+`kina.conf` to restore all defaults even when the old file still exists. Restart Kina after
 either change.

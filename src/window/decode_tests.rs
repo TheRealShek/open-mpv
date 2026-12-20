@@ -7,7 +7,7 @@ use super::*;
 fn rapid_navigation_bounds_slow_decodes() {
     gtk::init().unwrap();
     let gtk_app = gtk::Application::builder()
-        .application_id("io.github.TheRealShek.OpenMpv.DecodeTest")
+        .application_id("io.github.TheRealShek.Kina.DecodeTest")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     gtk_app.register(gio::Cancellable::NONE).unwrap();
@@ -40,17 +40,17 @@ fn rapid_navigation_bounds_slow_decodes() {
 /// Run separately from other GTK tests. Fixture generation and /proc sampling
 /// are external so this exercises the actual Viewer without test decode gates.
 #[test]
-#[ignore = "requires a desktop session and OPEN_MPV_STRESS_DIR image fixtures"]
+#[ignore = "requires a desktop session and KINA_STRESS_DIR image fixtures"]
 fn sustained_real_decodes() {
     gtk::init().unwrap();
     let gtk_app = gtk::Application::builder()
-        .application_id("io.github.TheRealShek.OpenMpv.DecodeStress")
+        .application_id("io.github.TheRealShek.Kina.DecodeStress")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     gtk_app.register(gio::Cancellable::NONE).unwrap();
     let app = App::new(&gtk_app, Config::default());
-    let directory = std::env::var_os("OPEN_MPV_STRESS_DIR")
-        .expect("set OPEN_MPV_STRESS_DIR to an image fixture folder");
+    let directory = std::env::var_os("KINA_STRESS_DIR")
+        .expect("set KINA_STRESS_DIR to an image fixture folder");
     let folder = Folder::scan(Path::new(&directory), app.cfg.sort).unwrap();
     let count = folder.len();
     assert!(count >= 12, "provide at least 12 images");
@@ -80,7 +80,7 @@ fn sustained_real_decodes() {
 fn large_folder_open_stays_responsive_and_latest_request_wins() {
     gtk::init().unwrap();
     let gtk_app = gtk::Application::builder()
-        .application_id("io.github.TheRealShek.OpenMpv.OpenTest")
+        .application_id("io.github.TheRealShek.Kina.OpenTest")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     gtk_app.register(gio::Cancellable::NONE).unwrap();
@@ -133,7 +133,7 @@ fn large_folder_open_stays_responsive_and_latest_request_wins() {
 fn edit_test_app() -> Rc<App> {
     gtk::init().unwrap();
     let gtk_app = gtk::Application::builder()
-        .application_id("io.github.TheRealShek.OpenMpv.ExternalEditTest")
+        .application_id("io.github.TheRealShek.Kina.ExternalEditTest")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     gtk_app.register(gio::Cancellable::NONE).unwrap();
@@ -545,11 +545,11 @@ fn folder_cleanup_rejects_late_decodes_and_preserves_operations() {
 /// Exercise pipeline reuse with transport polling on the actual GTK frame clock.
 /// Run under an external timeout as a lock inversion can stop GLib timers too.
 #[test]
-#[ignore = "requires GNOME/Wayland and OPEN_MPV_TRANSITION_VIDEO; run separately under timeout"]
+#[ignore = "requires GNOME/Wayland and KINA_TRANSITION_VIDEO; run separately under timeout"]
 fn repeated_image_video_transitions_keep_gtk_responsive() {
     let app = edit_test_app();
     let video = PathBuf::from(
-        std::env::var_os("OPEN_MPV_TRANSITION_VIDEO").expect("provide a local test video"),
+        std::env::var_os("KINA_TRANSITION_VIDEO").expect("provide a local test video"),
     );
     let dir = tempfile::tempdir().unwrap();
     let image = dir.path().join("image.png");
@@ -598,11 +598,11 @@ fn repeated_image_video_transitions_keep_gtk_responsive() {
 /// Measures the typed navigation action through compositor presentation feedback,
 /// rather than stopping the timer when the decoded cache lookup returns.
 #[test]
-#[ignore = "requires GNOME/Wayland and OPEN_MPV_TRANSITION_IMAGES with three images"]
+#[ignore = "requires GNOME/Wayland and KINA_TRANSITION_IMAGES with three images"]
 fn cached_navigation_presentation_latency() {
     let app = edit_test_app();
     let directory = PathBuf::from(
-        std::env::var_os("OPEN_MPV_TRANSITION_IMAGES").expect("provide an image fixture folder"),
+        std::env::var_os("KINA_TRANSITION_IMAGES").expect("provide an image fixture folder"),
     );
     app.install_folder(Folder::scan(&directory, app.cfg.sort).unwrap());
     assert_eq!(app.navigation.borrow().len(), 3);
@@ -922,7 +922,7 @@ fn removal_during_background_refresh_retains_the_displayed_static_pixels() {
 fn failed_video_trash_recovers_controls_without_touching_newer_media() {
     gtk::init().unwrap();
     let gtk_app = gtk::Application::builder()
-        .application_id("io.github.TheRealShek.OpenMpv.TrashFailureTest")
+        .application_id("io.github.TheRealShek.Kina.TrashFailureTest")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     gtk_app.register(gio::Cancellable::NONE).unwrap();
@@ -1018,9 +1018,9 @@ fn failed_video_trash_recovers_controls_without_touching_newer_media() {
                     assert_eq!(
                         app.play_btn.icon_name().as_deref(),
                         Some(if expected_playing {
-                            "open-mpv-media-playback-pause-symbolic"
+                            "kina-media-playback-pause-symbolic"
                         } else {
-                            "open-mpv-media-playback-start-symbolic"
+                            "kina-media-playback-start-symbolic"
                         })
                     );
                 }
@@ -1032,12 +1032,12 @@ fn failed_video_trash_recovers_controls_without_touching_newer_media() {
 }
 
 #[test]
-#[ignore = "requires GTK, GStreamer codecs and OPEN_MPV_TRANSITION_VIDEO; run separately under timeout"]
+#[ignore = "requires GTK, GStreamer codecs and KINA_TRANSITION_VIDEO; run separately under timeout"]
 fn failed_video_trash_restores_real_pipeline_position_and_state() {
     use std::os::unix::fs::PermissionsExt;
     let app = edit_test_app();
     let fixture = PathBuf::from(
-        std::env::var_os("OPEN_MPV_TRANSITION_VIDEO").expect("provide a local test video"),
+        std::env::var_os("KINA_TRANSITION_VIDEO").expect("provide a local test video"),
     );
     let dir = tempfile::tempdir_in(glib::user_cache_dir()).unwrap();
     let path = dir.path().join("video.webm");
@@ -1092,9 +1092,9 @@ fn failed_video_trash_restores_real_pipeline_position_and_state() {
             assert_eq!(
                 app.play_btn.icon_name().as_deref(),
                 Some(if playing {
-                    "open-mpv-media-playback-pause-symbolic"
+                    "kina-media-playback-pause-symbolic"
                 } else {
-                    "open-mpv-media-playback-start-symbolic"
+                    "kina-media-playback-start-symbolic"
                 })
             );
             glib::timeout_future(Duration::from_millis(300)).await;
@@ -1374,7 +1374,7 @@ fn high_precision_navigation_evicts_neighbors_and_settles_pss() {
 fn edit_test_app_with_budget(budget: u32) -> Rc<App> {
     gtk::init().unwrap();
     let gtk_app = gtk::Application::builder()
-        .application_id("io.github.TheRealShek.OpenMpv.MemoryTest")
+        .application_id("io.github.TheRealShek.Kina.MemoryTest")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     gtk_app.register(gio::Cancellable::NONE).unwrap();
@@ -1424,7 +1424,7 @@ fn process_tree_pss(pid: u32) -> (u64, usize) {
 fn accessible_controls_follow_focus_modes_and_configured_help() {
     gtk::init().unwrap();
     let gtk_app = gtk::Application::builder()
-        .application_id("io.github.TheRealShek.OpenMpv.AccessibilityTest")
+        .application_id("io.github.TheRealShek.Kina.AccessibilityTest")
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     gtk_app.register(gio::Cancellable::NONE).unwrap();

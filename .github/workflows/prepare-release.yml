@@ -138,8 +138,8 @@ jobs:
           test "$actual" = "$FINGERPRINT"
           pinned=$(gpg --batch --with-colons --show-keys .github/release-signing.asc | awk -F: '$1 == "fpr" {print $10; exit}')
           test "$actual" = "$pinned"
-          git -c user.name='open-mpv release signing' -c user.email="$SIGNING_EMAIL" \
-            -c user.signingkey="$FINGERPRINT!" tag --sign "$TAG" "$COMMIT" -m "open-mpv ${TAG#v}"
+          git -c user.name='kina release signing' -c user.email="$SIGNING_EMAIL" \
+            -c user.signingkey="$FINGERPRINT!" tag --sign "$TAG" "$COMMIT" -m "Kina ${TAG#v}"
           git verify-tag "$TAG"
           git push origin "refs/tags/$TAG"
           python3 packaging/release.py validate --tag "$TAG" --commit "$COMMIT"

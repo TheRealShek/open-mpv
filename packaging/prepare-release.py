@@ -15,8 +15,8 @@ from xml.sax.saxutils import escape
 
 import release
 
-FILES = ('Cargo.toml', 'Cargo.lock', 'packaging/fedora/open-mpv.spec',
-         'data/io.github.TheRealShek.OpenMpv.metainfo.xml')
+FILES = ('Cargo.toml', 'Cargo.lock', 'packaging/fedora/kina.spec',
+         'data/io.github.TheRealShek.Kina.metainfo.xml')
 REQUEST = '.github/release-request.json'
 
 
@@ -55,7 +55,7 @@ def edits(files, version, description, day):
     section = replace_once(r'^(version = ")[^"]+(".*)$', lambda m: m[1] + version + m[2], output['Cargo.toml'][start:end])
     output['Cargo.toml'] = output['Cargo.toml'][:start] + section + output['Cargo.toml'][end:]
     output['Cargo.lock'] = replace_once(
-        r'(\[\[package\]\]\nname = "open-mpv"\nversion = ")[^"]+("\n)',
+        r'(\[\[package\]\]\nname = "kina"\nversion = ")[^"]+("\n)',
         lambda m: m[1] + version + m[2], files['Cargo.lock'])
     output[FILES[2]] = replace_once(r'^(Version:\s*)\S+$', lambda m: m[1] + version, files[FILES[2]])
     # Escape RPM macros even in changelog text. XML is text, never supplied markup.

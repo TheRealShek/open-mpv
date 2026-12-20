@@ -115,17 +115,20 @@ class ReleaseTests(unittest.TestCase):
         def pages(path):
             if path == 'releases':
                 return releases
-            return [{'id': int(path.split('/')[1]), 'name': r.RPM, 'state': 'uploaded'}]
+            release_id = int(path.split('/')[1])
+            asset = r.LEGACY_RPM if release_id == 2 else r.RPM
+            return [{'id': release_id, 'name': asset, 'state': 'uploaded'}]
         def identity(path):
             if path.name == r.RPM and path.parent == directory:
-                return ['open-mpv', 'x86_64'], ('0', '2.0', '1.fc44')
-            return ['open-mpv', 'x86_64'], evrs[int(path.read_text()) - 1]
+                return ['kina', 'x86_64'], ('0', '2.0', '1.fc44')
+            index = int(path.read_text())
+            return ['open-mpv' if index == 2 else 'kina', 'x86_64'], evrs[index - 1]
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             with patch.object(r, 'pages', side_effect=pages), patch.object(r, 'download', side_effect=lambda a, p: p.write_text(str(a['id']))), patch.object(r, 'rpm_identity', side_effect=identity):
                 r.predecessor('v2.0.0-candidate', directory)
                 self.assertEqual((directory / 'previous.rpm').read_text(), '2')
-            with patch.object(r, 'pages', return_value=[]), patch.object(r, 'rpm_identity', return_value=(['open-mpv', 'x86_64'], ('0', '2', '1.fc44'))):
+            with patch.object(r, 'pages', return_value=[]), patch.object(r, 'rpm_identity', return_value=(['kina', 'x86_64'], ('0', '2', '1.fc44'))):
                 r.predecessor('v2.0.0', directory)
                 self.assertFalse((directory / 'previous.rpm').exists())
 

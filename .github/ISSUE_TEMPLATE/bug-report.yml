@@ -5,9 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve open-mpv.
+        Thanks for helping improve Kina.
 
-        For problems opening or playing media, read the [troubleshooting guide](https://github.com/TheRealShek/open-mpv/blob/main/docs/TROUBLESHOOTING.md).
+        For problems opening or playing media, read the [troubleshooting guide](https://github.com/TheRealShek/kina/blob/main/docs/TROUBLESHOOTING.md).
 
   - type: textarea
     id: what-happened
@@ -22,7 +22,7 @@ body:
     id: expected
     attributes:
       label: What did you expect?
-      description: Tell us what you expected open-mpv to do.
+      description: Tell us what you expected Kina to do.
       placeholder: The video should have started playing.
     validations:
       required: true
@@ -52,7 +52,7 @@ body:
       label: System details
       description: Include what you know. Hardware details matter mainly for display or video problems.
       placeholder: |
-        open-mpv version:
+        Kina version:
         Installed from: release RPM, source, or another method
         Fedora version:
         GNOME version:

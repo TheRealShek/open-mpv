@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/TheRealShek/Kina/icons/scalable/actions">
+    <file alias="kina-go-previous-symbolic.svg">icons/kina-go-previous-symbolic.svg</file>
+    <file alias="kina-go-next-symbolic.svg">icons/kina-go-next-symbolic.svg</file>
+    <file alias="kina-view-fullscreen-symbolic.svg">icons/kina-view-fullscreen-symbolic.svg</file>
+    <file alias="kina-window-close-symbolic.svg">icons/kina-window-close-symbolic.svg</file>
+    <file alias="kina-media-playback-pause-symbolic.svg">icons/kina-media-playback-pause-symbolic.svg</file>
+    <file alias="kina-media-playback-start-symbolic.svg">icons/kina-media-playback-start-symbolic.svg</file>
+    <file alias="kina-audio-volume-high-symbolic.svg">icons/kina-audio-volume-high-symbolic.svg</file>
+    <file alias="kina-audio-volume-muted-symbolic.svg">icons/kina-audio-volume-muted-symbolic.svg</file>
+    <file alias="kina-media-view-subtitles-symbolic.svg">icons/kina-media-view-subtitles-symbolic.svg</file>
+    <file alias="kina-object-rotate-left-symbolic.svg">icons/kina-object-rotate-left-symbolic.svg</file>
+    <file alias="kina-object-rotate-right-symbolic.svg">icons/kina-object-rotate-right-symbolic.svg</file>
+    <file alias="kina-document-edit-symbolic.svg">icons/kina-document-edit-symbolic.svg</file>
+    <file alias="kina-document-save-symbolic.svg">icons/kina-document-save-symbolic.svg</file>
+    <file alias="kina-user-trash-symbolic.svg">icons/kina-user-trash-symbolic.svg</file>
+    <file alias="kina-view-more-symbolic.svg">icons/kina-view-more-symbolic.svg</file>
+    <file alias="kina-edit-undo-symbolic.svg">icons/kina-edit-undo-symbolic.svg</file>
+    <file alias="kina-edit-clear-all-symbolic.svg">icons/kina-edit-clear-all-symbolic.svg</file>
+    <file alias="kina-edit-copy-symbolic.svg">icons/kina-edit-copy-symbolic.svg</file>
+  </gresource>
+  <gresource prefix="/io/github/TheRealShek/Kina/licenses">
+    <file alias="Lucide">icons/LICENSE.lucide</file>
+  </gresource>
+</gresources>

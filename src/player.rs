@@ -622,7 +622,7 @@ impl Player {
             if !recover_without_external(&self.playbin, &self.seek_target, &self.playback)
                 && let Err(error) = self.stop()
             {
-                eprintln!("open-mpv: subtitle recovery cleanup: {error}");
+                eprintln!("kina: subtitle recovery cleanup: {error}");
             }
             return Err(PlayerError::Playback {
                 path: video,
@@ -1030,7 +1030,7 @@ fn start_pipeline_in_state(
         .and_then(|_| playbin.set_state(state));
     if let Err(source) = result {
         if let Err(error) = teardown_pipeline(playbin, sink) {
-            eprintln!("open-mpv: failed playback startup cleanup: {error}");
+            eprintln!("kina: failed playback startup cleanup: {error}");
         }
         return Err(source);
     }
@@ -1057,9 +1057,7 @@ fn teardown_pipeline(
         sink.set_state(gst::State::Null)?;
         Ok(())
     } else {
-        eprintln!(
-            "open-mpv: pipeline teardown timed out: current={current:?}, pending={pending:?}"
-        );
+        eprintln!("kina: pipeline teardown timed out: current={current:?}, pending={pending:?}");
         Err(gst::StateChangeError)
     }
 }
@@ -1082,7 +1080,7 @@ fn recover_without_external(
     let uri = match file_uri(&video) {
         Ok(uri) => uri,
         Err(error) => {
-            eprintln!("open-mpv: subtitle recovery: {error}");
+            eprintln!("kina: subtitle recovery: {error}");
             return false;
         }
     };
@@ -1096,7 +1094,7 @@ fn recover_without_external(
     if let Err(error) = teardown_pipeline(playbin, sink) {
         playback.borrow_mut().reset(true);
         eprintln!(
-            "open-mpv: subtitle recovery for {} could not reach null: {error}",
+            "kina: subtitle recovery for {} could not reach null: {error}",
             video.display()
         );
         return false;
@@ -1109,7 +1107,7 @@ fn recover_without_external(
         playback.borrow_mut().cancel_resume();
         playback.borrow_mut().set_playing(false);
         eprintln!(
-            "open-mpv: subtitle recovery could not restart {}: {error}",
+            "kina: subtitle recovery could not restart {}: {error}",
             video.display()
         );
         return false;
@@ -1125,7 +1123,7 @@ impl Drop for Player {
         }
         // NFR-2.2: nothing keeps running once the window is gone.
         if let Err(error) = self.stop() {
-            eprintln!("open-mpv: player cleanup: {error}");
+            eprintln!("kina: player cleanup: {error}");
         }
     }
 }

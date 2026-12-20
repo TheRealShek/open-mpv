@@ -1,6 +1,6 @@
-# open-mpv Context
+# Kina Context
 
-open-mpv helps people view local visual media quickly and safely without
+Kina helps people view local visual media quickly and safely without
 turning their files into a managed library or relying on an online service.
 
 ## Language
@@ -16,12 +16,12 @@ image viewer with incidental video support.
 _Avoid_: Image viewer, general media player
 
 **User**:
-Anyone who uses open-mpv to view local media. The author's workflow may inform
+Anyone who uses Kina to view local media. The author's workflow may inform
 the product, but the author is not its only intended user.
 _Avoid_: Author-only user, personal tool
 
 **Officially supported environment**:
-An environment in which open-mpv regularly completes its required automated
+An environment in which Kina regularly completes its required automated
 checks and human desktop testing. Other environments may work, but are not
 represented as supported without that evidence.
 
@@ -155,11 +155,11 @@ _Avoid_: Separate GUI settings, destructive config rewrite
 **Native package**:
 A distribution package built for and integrated with a supported operating
 system rather than delivered through a cross-distribution application bundle.
-Native packages are the preferred way to ship open-mpv; Flatpak is reserved
+Native packages are the preferred way to ship Kina; Flatpak is reserved
 for a need that justifies its additional platform boundary.
 
 **Reference environment**:
-Fedora Workstation on GNOME and Wayland, where open-mpv first earns official
+Fedora Workstation on GNOME and Wayland, where Kina first earns official
 support through complete verification. Other Linux and Wayland environments
 may become supported with native packaging and equivalent evidence; X11 and
 non-Linux platforms are not current product commitments.

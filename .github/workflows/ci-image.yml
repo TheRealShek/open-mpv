@@ -65,4 +65,4 @@ jobs:
             ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.description=Pre-baked Fedora CI image for open-mpv
+            org.opencontainers.image.description=Pre-baked Fedora CI image for Kina

@@ -14,7 +14,7 @@ for arg in "$@"; do
   esac
 done
 
-WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/open-mpv-wayland-tests.XXXXXX")
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kina-wayland-tests.XXXXXX")
 WESTON_PID=""
 
 cleanup() {
@@ -30,7 +30,7 @@ if [ "$HEADLESS" -eq 1 ]; then
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$WORK_DIR/runtime}"
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 700 "$XDG_RUNTIME_DIR"
-  SOCKET="wayland-open-mpv-$$"
+  SOCKET="wayland-kina-$$"
   weston --backend=headless --socket="$SOCKET" --width=1600 --height=900 \
     >"$WORK_DIR/weston.log" 2>&1 &
   WESTON_PID=$!
@@ -56,7 +56,7 @@ mkdir -p "$IMG_DIR"
 magick -size 640x480 xc:steelblue "$IMG_DIR/01.jpg"
 magick -size 640x480 xc:seagreen "$IMG_DIR/02.jpg"
 magick -size 640x480 xc:tomato "$IMG_DIR/03.jpg"
-export OPEN_MPV_TRANSITION_IMAGES="$IMG_DIR"
+export KINA_TRANSITION_IMAGES="$IMG_DIR"
 
 # Generate a 12-second free-codec video fixture with frequent keyframes so
 # duration and seek tests work reliably under software decoding.
@@ -77,7 +77,7 @@ if [ ! -s "$VIDEO_PATH" ]; then
   echo "error: could not generate transition video fixture (need gst-launch-1.0+vp8enc or ffmpeg)" >&2
   exit 1
 fi
-export OPEN_MPV_TRANSITION_VIDEO="$VIDEO_PATH"
+export KINA_TRANSITION_VIDEO="$VIDEO_PATH"
 
 TESTS=(
   viewer::tests::pan_feedback_tracks_geometry_and_media_lifecycle
@@ -107,7 +107,7 @@ TESTS=(
 )
 
 if [ "$INCLUDE_STRESS" -eq 1 ]; then
-  export OPEN_MPV_STRESS_DIR="${OPEN_MPV_STRESS_DIR:-$IMG_DIR}"
+  export KINA_STRESS_DIR="${KINA_STRESS_DIR:-$IMG_DIR}"
   # Timing-sensitive, memory-PSS, and non-root-only tests run opt-in.
   TESTS+=(
     window::tests::subtitle_drop_validation_and_lifecycle

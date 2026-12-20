@@ -211,8 +211,7 @@ mod tests {
 
     #[test]
     fn exact_srt_sidecar_wins_over_language_and_webvtt_variants() {
-        let dir =
-            std::env::temp_dir().join(format!("open-mpv-sidecar-exact-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kina-sidecar-exact-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["movie.mkv", "movie.en.srt", "movie.vtt", "movie.srt"] {
@@ -228,8 +227,7 @@ mod tests {
 
     #[test]
     fn sidecar_matching_rejects_prefix_collisions() {
-        let dir =
-            std::env::temp_dir().join(format!("open-mpv-sidecar-prefix-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kina-sidecar-prefix-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["movie.mkv", "movie2.srt", "movie..srt", "movie.en.vtt"] {
@@ -245,8 +243,7 @@ mod tests {
 
     #[test]
     fn sidecar_matching_cancellable_stops_on_flag() {
-        let dir =
-            std::env::temp_dir().join(format!("open-mpv-sidecar-cancel-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kina-sidecar-cancel-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("movie.mkv"), []).unwrap();
@@ -262,8 +259,7 @@ mod tests {
 
     #[test]
     fn sidecar_matching_ignores_directories_and_non_subtitles() {
-        let dir =
-            std::env::temp_dir().join(format!("open-mpv-sidecar-filter-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kina-sidecar-filter-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("movie.mkv"), []).unwrap();

@@ -7,7 +7,7 @@ impl App {
     pub(crate) fn new(gtk_app: &gtk::Application, config: Config) -> Rc<App> {
         let win = gtk::ApplicationWindow::builder()
             .application(gtk_app)
-            .title("open-mpv")
+            .title("Kina")
             .decorated(false)
             .build();
 
@@ -28,7 +28,7 @@ impl App {
 
         // Navigation arrows (FR-3.1).
         let prev_btn = osd_button(
-            "open-mpv-go-previous-symbolic",
+            "kina-go-previous-symbolic",
             &Action::Previous.detailed_name(),
             "Previous image",
         );
@@ -36,7 +36,7 @@ impl App {
         prev_btn.set_valign(gtk::Align::Center);
         overlay.add_overlay(&prev_btn);
         let next_btn = osd_button(
-            "open-mpv-go-next-symbolic",
+            "kina-go-next-symbolic",
             &Action::Next.detailed_name(),
             "Next image",
         );
@@ -81,19 +81,19 @@ impl App {
         // overlay: pausing was keyboard-only (FR-6.5). Icons track the
         // pipeline in update_transport.
         let play_btn = bar_button(
-            "open-mpv-media-playback-pause-symbolic",
+            "kina-media-playback-pause-symbolic",
             &Action::PlayPause.detailed_name(),
             "Play / pause",
         );
         let animation_btn = bar_button(
-            "open-mpv-media-playback-pause-symbolic",
+            "kina-media-playback-pause-symbolic",
             &Action::PlayPause.detailed_name(),
             "Pause animation",
         );
         animation_btn.set_visible(false);
         normal_controls.append(&animation_btn);
         let mute_btn = bar_button(
-            "open-mpv-audio-volume-high-symbolic",
+            "kina-audio-volume-high-symbolic",
             &Action::Mute.detailed_name(),
             "Mute",
         );
@@ -107,7 +107,7 @@ impl App {
         speed_btn.add_css_class("flat");
         let subtitle_menu = gio::Menu::new();
         let subtitle_btn = gtk::MenuButton::builder()
-            .icon_name("open-mpv-media-view-subtitles-symbolic")
+            .icon_name("kina-media-view-subtitles-symbolic")
             .menu_model(&subtitle_menu)
             .tooltip_text("Subtitles")
             .build();
@@ -129,7 +129,7 @@ impl App {
         let separator = gtk::Separator::new(gtk::Orientation::Vertical);
         normal_controls.append(&separator);
         normal_controls.append(&bar_button(
-            "open-mpv-user-trash-symbolic",
+            "kina-user-trash-symbolic",
             &Action::Trash.detailed_name(),
             "Move to trash",
         ));
@@ -147,7 +147,7 @@ impl App {
             &subtitle_context_menu,
         );
         let more_btn = gtk::MenuButton::builder()
-            .icon_name("open-mpv-view-more-symbolic")
+            .icon_name("kina-view-more-symbolic")
             .menu_model(&more_menu)
             .tooltip_text("More controls")
             .build();
@@ -689,7 +689,7 @@ impl App {
             .collect();
         for (key, action) in &self.cfg.binds {
             if gtk::accelerator_parse(key).is_none() {
-                eprintln!("open-mpv: config: cannot parse key `{key}`");
+                eprintln!("kina: config: cannot parse key `{key}`");
                 continue;
             }
             // `bind=<key> none` takes a key away without replacing it —
@@ -699,7 +699,7 @@ impl App {
                 continue;
             }
             let Some(action) = Action::parse(action) else {
-                eprintln!("open-mpv: config: unknown action `{action}` for bind `{key}`");
+                eprintln!("kina: config: unknown action `{action}` for bind `{key}`");
                 continue;
             };
             key_to_action.insert(key.as_str(), action);
@@ -1075,13 +1075,13 @@ fn build_window_controls() -> gtk::Box {
     window_controls.set_halign(gtk::Align::End);
     window_controls.set_valign(gtk::Align::Start);
     let fullscreen_btn = bar_button(
-        "open-mpv-view-fullscreen-symbolic",
+        "kina-view-fullscreen-symbolic",
         &Action::Fullscreen.detailed_name(),
         "Fullscreen",
     );
     window_controls.append(&fullscreen_btn);
     let close_btn = bar_button(
-        "open-mpv-window-close-symbolic",
+        "kina-window-close-symbolic",
         &Action::Close.detailed_name(),
         "Close",
     );
@@ -1092,19 +1092,19 @@ fn build_window_controls() -> gtk::Box {
 fn build_photo_controls() -> (gtk::Box, gtk::Button, gtk::Button) {
     let photo_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let rotate_ccw = bar_button(
-        "open-mpv-object-rotate-left-symbolic",
+        "kina-object-rotate-left-symbolic",
         &Action::RotateCounterclockwise.detailed_name(),
         "Rotate left",
     );
     let rotate_cw = bar_button(
-        "open-mpv-object-rotate-right-symbolic",
+        "kina-object-rotate-right-symbolic",
         &Action::RotateClockwise.detailed_name(),
         "Rotate right",
     );
     photo_controls.append(&rotate_ccw);
     photo_controls.append(&rotate_cw);
     let markup_btn = bar_button(
-        "open-mpv-document-edit-symbolic",
+        "kina-document-edit-symbolic",
         &Action::Markup.detailed_name(),
         "Quick Markup",
     );
@@ -1112,7 +1112,7 @@ fn build_photo_controls() -> (gtk::Box, gtk::Button, gtk::Button) {
     // Save appears only once an editable image has a pending rotation;
     // an inert floppy icon reads as a broken control (FR-5.4).
     let save_btn = bar_button(
-        "open-mpv-document-save-symbolic",
+        "kina-document-save-symbolic",
         &Action::Save.detailed_name(),
         "Save rotation to file",
     );
@@ -1143,22 +1143,22 @@ fn build_markup_controls() -> (gtk::Box, gtk::ToggleButton, gtk::ToggleButton) {
     markup_tools.append(&markup_box_btn);
     markup_tools.append(&markup_arrow_btn);
     markup_tools.append(&bar_button(
-        "open-mpv-edit-undo-symbolic",
+        "kina-edit-undo-symbolic",
         &Action::Undo.detailed_name(),
         "Undo last annotation (Ctrl+Z)",
     ));
     markup_decisions.append(&bar_button(
-        "open-mpv-edit-clear-all-symbolic",
+        "kina-edit-clear-all-symbolic",
         &Action::MarkupClear.detailed_name(),
         "Clear all annotations; Ctrl+Z restores them (C)",
     ));
     markup_decisions.append(&bar_button(
-        "open-mpv-window-close-symbolic",
+        "kina-window-close-symbolic",
         &Action::Markup.detailed_name(),
         "Cancel Quick Markup (A or Escape)",
     ));
     let copy_markup_btn = bar_button(
-        "open-mpv-edit-copy-symbolic",
+        "kina-edit-copy-symbolic",
         &Action::MarkupCopy.detailed_name(),
         "Copy annotated image (Ctrl+C)",
     );
@@ -1194,10 +1194,10 @@ fn build_toast() -> (gtk::Revealer, gtk::Label, gtk::Button) {
 fn register_icons(display: &gdk::Display) {
     static RESOURCES: std::sync::Once = std::sync::Once::new();
     RESOURCES.call_once(|| {
-        gio::resources_register_include!("open-mpv.gresource")
+        gio::resources_register_include!("kina.gresource")
             .expect("the embedded viewer icon resource is valid");
     });
-    gtk::IconTheme::for_display(display).add_resource_path("/io/github/TheRealShek/OpenMpv/icons");
+    gtk::IconTheme::for_display(display).add_resource_path("/io/github/TheRealShek/Kina/icons");
 }
 
 fn osd_button(icon: &str, action: &str, tooltip: &str) -> gtk::Button {
@@ -1408,14 +1408,14 @@ mod tests {
         renderer
             .realize_for_display(&display)
             .expect("offscreen icon renderer");
-        let directory = "/io/github/TheRealShek/OpenMpv/icons/scalable/actions";
+        let directory = "/io/github/TheRealShek/Kina/icons/scalable/actions";
         let files = gio::resources_enumerate_children(directory, gio::ResourceLookupFlags::NONE)
             .expect("embedded viewer icons");
 
         for theme_name in ["Adwaita", "Yaru", "hicolor"] {
             let theme = gtk::IconTheme::new();
             theme.set_theme_name(Some(theme_name));
-            theme.add_resource_path("/io/github/TheRealShek/OpenMpv/icons");
+            theme.add_resource_path("/io/github/TheRealShek/Kina/icons");
             for file in &files {
                 let name = file.strip_suffix(".svg").expect("SVG icon");
                 for (logical_size, scale) in [(16, 1), (24, 1), (16, 2)] {
