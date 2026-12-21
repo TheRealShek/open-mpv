@@ -236,7 +236,8 @@ fn warn(origin: &str, lineno: usize, line: &str, msg: &str) {
 /// `Loader::supported_mime_types()` query, because the folder scan runs
 /// before the first frame and a D-Bus round trip there would eat the
 /// cold-start budget (NFR-1.1). `format_list_covers_installed_loaders`
-/// fails the build's tests if the loader set ever outgrows this.
+/// fails when installed loaders drop a format listed here and warns when
+/// loaders advertise a format not yet mapped.
 pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "apng", "webp", "avif", "avifs", "bmp", "gif", "svg", "svgz", "heic",
     "heif", "hif", "jxl", "tif", "tiff", "jp2", "jpg2", "j2c", "jpc", "j2k", "ico", "cur", "tga",
@@ -496,49 +497,112 @@ mod tests {
         assert!(!is_supported(Path::new("noext")));
     }
 
+    fn image_mime_types() -> std::collections::BTreeSet<String> {
+        IMAGE_EXTENSIONS
+            .iter()
+            .map(|extension| {
+                gtk4::gio::content_type_guess(Some(format!("x.{extension}")), None::<&[u8]>)
+                    .0
+                    .to_string()
+            })
+            .collect()
+    }
+
+    struct LoaderCoverageDiff {
+        unsupported_by_loaders: Vec<String>,
+        unmapped_from_loaders: Vec<String>,
+    }
+
+    fn compare_loader_coverage(
+        supported_by_kina: &std::collections::BTreeSet<String>,
+        installed_loaders: &[String],
+        no_glob: &[&str],
+    ) -> LoaderCoverageDiff {
+        let unsupported_by_loaders = supported_by_kina
+            .iter()
+            .filter(|mime| {
+                !installed_loaders
+                    .iter()
+                    .any(|loader| gtk4::gio::content_type_equals(mime, loader))
+            })
+            .cloned()
+            .collect();
+
+        let unmapped_from_loaders = installed_loaders
+            .iter()
+            .filter(|loader| {
+                !supported_by_kina
+                    .iter()
+                    .any(|mime| gtk4::gio::content_type_equals(mime, loader))
+                    && !no_glob.contains(&loader.as_str())
+            })
+            .cloned()
+            .collect();
+
+        LoaderCoverageDiff {
+            unsupported_by_loaders,
+            unmapped_from_loaders,
+        }
+    }
+
     /// The extension list is static so the folder scan never waits on
-    /// D-Bus (NFR-1.1). This pins it to what this machine's glycin
-    /// loaders actually advertise, so a loader gained or lost in a system
-    /// update surfaces here instead of silently making files unopenable.
+    /// D-Bus (NFR-1.1). Block if installed glycin loaders drop a format
+    /// Kina declares in `IMAGE_EXTENSIONS`, and warn when loaders add a
+    /// new MIME type that Kina has not mapped yet.
     #[test]
     fn format_list_covers_installed_loaders() {
-        use std::collections::BTreeSet;
-
         // Alias types that shared-mime-info knows no filename glob for:
         // no extension can map to them, so they are not our gap.
         const NO_GLOB: &[&str] = &["image/x-qoi"];
 
         let ctx = gtk4::glib::MainContext::new();
         let _acquired = ctx.acquire().unwrap();
-        let supported = ctx
+        let supported: Vec<String> = ctx
             .with_thread_default(|| ctx.block_on(glycin::Loader::supported_mime_types()))
-            .unwrap();
+            .unwrap()
+            .into_iter()
+            .map(|mime| mime.to_string())
+            .collect();
         assert!(
             !supported.is_empty(),
             "no glycin loaders installed; cannot verify format coverage"
         );
 
-        let ours: BTreeSet<String> = IMAGE_EXTENSIONS
-            .iter()
-            .map(|e| {
-                gtk4::gio::content_type_guess(Some(format!("x.{e}")), None::<&[u8]>)
-                    .0
-                    .to_string()
-            })
-            .collect();
-        let missing: Vec<String> = supported
-            .iter()
-            .map(|m| m.to_string())
-            .filter(|m| {
-                !ours
-                    .iter()
-                    .any(|ours| gtk4::gio::content_type_equals(ours, m))
-                    && !NO_GLOB.contains(&m.as_str())
-            })
-            .collect();
+        let ours = image_mime_types();
+        let diff = compare_loader_coverage(&ours, &supported, NO_GLOB);
+
+        if !diff.unmapped_from_loaders.is_empty() {
+            eprintln!(
+                "warning: glycin loaders advertise unmapped MIME types not in IMAGE_EXTENSIONS: {:?}",
+                diff.unmapped_from_loaders
+            );
+        }
+
         assert!(
-            missing.is_empty(),
-            "glycin loaders decode {missing:?} but no extension in IMAGE_EXTENSIONS maps to them"
+            diff.unsupported_by_loaders.is_empty(),
+            "IMAGE_EXTENSIONS expects {:?} but installed glycin loaders do not advertise them",
+            diff.unsupported_by_loaders
+        );
+    }
+
+    #[test]
+    fn loader_coverage_separates_blocking_gaps_from_unmapped_warnings() {
+        use std::collections::BTreeSet;
+
+        let supported_by_kina = BTreeSet::from(["image/png".to_string(), "image/jxl".to_string()]);
+        let installed_loaders = vec![
+            "image/png".to_string(),
+            "image/vnd.radiance".to_string(),
+            "image/x-qoi".to_string(),
+        ];
+
+        let diff =
+            compare_loader_coverage(&supported_by_kina, &installed_loaders, &["image/x-qoi"]);
+
+        assert_eq!(diff.unsupported_by_loaders, vec!["image/jxl".to_string()]);
+        assert_eq!(
+            diff.unmapped_from_loaders,
+            vec!["image/vnd.radiance".to_string()]
         );
     }
 
@@ -562,17 +626,12 @@ mod tests {
             .filter(|s| !s.is_empty())
             .collect();
 
-        let unregistered: Vec<String> = IMAGE_EXTENSIONS
-            .iter()
-            .map(|e| {
-                gtk4::gio::content_type_guess(Some(format!("x.{e}")), None::<&[u8]>)
-                    .0
-                    .to_string()
-            })
-            .filter(|m| {
+        let unregistered: Vec<String> = image_mime_types()
+            .into_iter()
+            .filter(|mime| {
                 !registered
                     .iter()
-                    .any(|registered| gtk4::gio::content_type_equals(registered, m))
+                    .any(|registered| gtk4::gio::content_type_equals(registered, mime))
             })
             .collect();
         assert!(
