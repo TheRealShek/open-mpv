@@ -23,7 +23,7 @@ impl App {
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&view));
 
-        let (status_area, status) = build_status_area();
+        let (status_area, status, status_hint) = build_status_area();
         overlay.add_overlay(&status_area);
 
         // Navigation arrows (FR-3.1).
@@ -44,21 +44,55 @@ impl App {
         next_btn.set_valign(gtk::Align::Center);
         overlay.add_overlay(&next_btn);
 
-        let (info_bar, name_label, pos_label) = build_info_bar();
+        let (info_bar, info_separator, name_label, pos_label, metadata_box) = build_info_bar();
         overlay.add_overlay(&info_bar);
 
-        let window_controls = build_window_controls();
+        // Less frequent commands remain discoverable without making the
+        // primary strip permanent or wide (FR-6.5, NFR-5.2).
+        let overflow_menu = gio::Menu::new();
+        let markup_context_menu = gio::Menu::new();
+        let audio_menu = gio::Menu::new();
+        let audio_context_menu = gio::Menu::new();
+        let subtitle_context_menu = gio::Menu::new();
+        let (more_menu, context_model) = viewer_menu_models(
+            &overflow_menu,
+            &markup_context_menu,
+            &audio_context_menu,
+            &subtitle_context_menu,
+        );
+        let more_btn = gtk::MenuButton::builder()
+            .icon_name("kina-view-more-symbolic")
+            .menu_model(&more_menu)
+            .tooltip_text("More controls")
+            .build();
+        more_btn.add_css_class("flat");
+        let window_controls = build_window_controls(&more_btn);
         overlay.add_overlay(&window_controls);
 
-        // Bottom media controls (FR-6.2). Photo and video actions occupy
-        // the same place but never appear together.
+        // Bottom contextual rail (FR-6.2).
+        let control_bar = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        control_bar.set_halign(gtk::Align::Center);
+        control_bar.set_valign(gtk::Align::End);
+        control_bar.set_margin_bottom(12);
+        control_bar.set_margin_start(12);
+        control_bar.set_margin_end(12);
+
+        let markup_hint = gtk::Label::new(Some("Copies to clipboard · Original unchanged"));
+        markup_hint.add_css_class("osd-surface");
+        markup_hint.add_css_class("markup-hint");
+        markup_hint.set_halign(gtk::Align::Center);
+        markup_hint.set_visible(false);
+        control_bar.append(&markup_hint);
+
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         bar.add_css_class("osd-surface");
         bar.add_css_class("osd-bar");
         bar.set_halign(gtk::Align::Center);
-        bar.set_valign(gtk::Align::End);
-        let normal_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        control_bar.append(&bar);
+
+        let normal_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         bar.append(&normal_controls);
+
         // Video transport: seek bar + position, hidden for images
         // (FR-10.5). The position tick runs only while this is visible.
         let seek_bar = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
@@ -77,26 +111,21 @@ impl App {
         // Reserve "0:00 / 0:00" so the bar does not twitch every time a
         // digit rolls over; longer runtimes grow it once and settle.
         time_label.set_width_chars(11);
-        // A seek bar with no play button was the clearest hole in the
-        // overlay: pausing was keyboard-only (FR-6.5). Icons track the
-        // pipeline in update_transport.
+        let seek_group = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        seek_group.append(&seek_bar);
+        seek_group.append(&time_label);
+
         let play_btn = bar_button(
             "kina-media-playback-pause-symbolic",
             &Action::PlayPause.detailed_name(),
             "Play / pause",
         );
-        let animation_btn = bar_button(
-            "kina-media-playback-pause-symbolic",
-            &Action::PlayPause.detailed_name(),
-            "Pause animation",
-        );
-        animation_btn.set_visible(false);
-        normal_controls.append(&animation_btn);
         let mute_btn = bar_button(
             "kina-audio-volume-high-symbolic",
             &Action::Mute.detailed_name(),
             "Mute",
         );
+        let (volume_btn, volume_scale, volume_value_label) = build_volume_button();
         let speed_menu = playback_speed_menu();
         let speed_label = gtk::Label::new(Some("1×"));
         let speed_btn = gtk::MenuButton::builder()
@@ -104,61 +133,65 @@ impl App {
             .menu_model(&speed_menu)
             .tooltip_text("Playback speed")
             .build();
+        speed_btn.set_always_show_arrow(true);
         speed_btn.add_css_class("flat");
+        speed_btn.add_css_class("text-control");
+
         let subtitle_menu = gio::Menu::new();
-        let subtitle_btn = gtk::MenuButton::builder()
-            .icon_name("kina-media-view-subtitles-symbolic")
-            .menu_model(&subtitle_menu)
-            .tooltip_text("Subtitles")
+        let tracks_menu = gio::Menu::new();
+        let tracks_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let tracks_icon = gtk::Image::from_icon_name("kina-media-view-subtitles-symbolic");
+        let tracks_label = gtk::Label::new(Some("Tracks"));
+        tracks_box.append(&tracks_icon);
+        tracks_box.append(&tracks_label);
+        let tracks_btn = gtk::MenuButton::builder()
+            .child(&tracks_box)
+            .menu_model(&tracks_menu)
+            .tooltip_text("Subtitles and audio tracks")
             .build();
-        subtitle_btn.add_css_class("flat");
-        subtitle_btn.set_visible(false);
-        let transport = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        transport.append(&play_btn);
-        transport.append(&seek_bar);
-        transport.append(&time_label);
-        transport.append(&speed_btn);
-        transport.append(&subtitle_btn);
-        transport.append(&mute_btn);
+        tracks_btn.set_always_show_arrow(true);
+        tracks_btn.add_css_class("flat");
+        tracks_btn.add_css_class("text-control");
+
+        let transport = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let video_top_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        video_top_row.set_halign(gtk::Align::Center);
+        video_top_row.set_visible(false);
+        let video_main_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        video_main_row.set_halign(gtk::Align::Center);
+        video_main_row.append(&play_btn);
+        video_main_row.append(&seek_group);
+        video_main_row.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        video_main_row.append(&speed_btn);
+        video_main_row.append(&mute_btn);
+        video_main_row.append(&volume_btn);
+        video_main_row.append(&tracks_btn);
+        transport.append(&video_top_row);
+        transport.append(&video_main_row);
         transport.set_visible(false);
         normal_controls.append(&transport);
 
-        let (photo_controls, markup_btn, save_btn) = build_photo_controls();
+        let (
+            photo_controls,
+            animation_btn,
+            animation_separator,
+            zoom_btn,
+            zoom_label,
+            rotate_ccw_btn,
+            rotation_controls,
+            rotation_status_label,
+            reset_rotation_btn,
+            markup_separator,
+            markup_btn,
+            save_btn,
+        ) = build_photo_controls();
         normal_controls.append(&photo_controls);
-
-        let separator = gtk::Separator::new(gtk::Orientation::Vertical);
-        normal_controls.append(&separator);
-        normal_controls.append(&bar_button(
-            "kina-user-trash-symbolic",
-            &Action::Trash.detailed_name(),
-            "Move to trash",
-        ));
-
-        // Less frequent commands remain discoverable without making the
-        // primary strip permanent or wide (FR-6.5, NFR-5.2).
-        // Context sections retain their existing media availability rules.
-        let markup_context_menu = gio::Menu::new();
-        let audio_menu = gio::Menu::new();
-        let audio_context_menu = gio::Menu::new();
-        let subtitle_context_menu = gio::Menu::new();
-        let (more_menu, context_model) = viewer_menu_models(
-            &markup_context_menu,
-            &audio_context_menu,
-            &subtitle_context_menu,
-        );
-        let more_btn = gtk::MenuButton::builder()
-            .icon_name("kina-view-more-symbolic")
-            .menu_model(&more_menu)
-            .tooltip_text("More controls")
-            .build();
-        more_btn.add_css_class("flat");
-        normal_controls.append(&more_btn);
 
         let (markup_controls, markup_box_btn, markup_arrow_btn) = build_markup_controls();
         bar.append(&markup_controls);
 
-        bar.set_visible(false);
-        overlay.add_overlay(&bar);
+        control_bar.set_visible(false);
+        overlay.add_overlay(&control_bar);
 
         // Zoom / edge-cue indicator (FR-4.4, FR-3.3).
         let indicator = gtk::Label::new(None);
@@ -179,7 +212,7 @@ impl App {
             next_btn.upcast_ref(),
             info_bar.upcast_ref(),
             window_controls.upcast_ref(),
-            bar.upcast_ref(),
+            control_bar.upcast_ref(),
         ] {
             widget.add_css_class("chrome");
             widget.add_css_class("invisible");
@@ -224,25 +257,50 @@ impl App {
             presented: Cell::new(false),
             status_area,
             status,
+            status_hint,
             info_bar: info_bar.clone(),
+            info_separator,
             name_label,
             pos_label,
+            metadata_box,
+            metadata_request_id: Cell::new(0),
+            metadata_cancellable: RefCell::new(None),
             prev_btn: prev_btn.clone(),
             next_btn: next_btn.clone(),
             normal_controls,
             photo_controls,
+            animation_separator,
+            zoom_label,
+            rotate_ccw_btn,
+            rotation_controls,
+            rotation_status_label,
+            markup_separator,
             markup_btn,
+            markup_hint,
             markup_controls,
             markup_box_btn,
             markup_arrow_btn,
             transport,
+            video_top_row,
+            video_main_row,
+            seek_group,
             play_btn,
             mute_btn,
+            volume_scale: volume_scale.clone(),
+            volume_value_label,
+            updating_volume_scale: Cell::new(false),
             speed_btn: speed_btn.clone(),
             speed_label,
+            speed_menu,
             displayed_rate: Cell::new(1.0),
             speed_action,
-            subtitle_btn: subtitle_btn.clone(),
+            tracks_btn: tracks_btn.clone(),
+            tracks_menu,
+            overflow_menu,
+            narrow_image: Cell::new(false),
+            narrow_video_seek_wrapped: Cell::new(false),
+            narrow_video_speed_overflow: Cell::new(false),
+            narrow_video_tracks_overflow: Cell::new(false),
             markup_context_menu,
             audio_menu,
             audio_context_menu,
@@ -252,7 +310,7 @@ impl App {
             subtitle_action,
             save_btn,
             fitted_for: Cell::new(None),
-            control_bar: bar.clone(),
+            control_bar: control_bar.clone(),
             seek_bar,
             time_label,
             clock_seconds: Cell::new(None),
@@ -261,7 +319,7 @@ impl App {
             scrubbing: Cell::new(false),
             pointer_on_chrome: Cell::new(false),
             pointer_on_status: Cell::new(false),
-            menu_open: Cell::new(false),
+            open_menus: Cell::new(0),
             pointer: Cell::new((0.0, 0.0)),
             inhibit_cookie: Cell::new(None),
             wayland_idle: RefCell::new(None),
@@ -281,9 +339,9 @@ impl App {
             chrome: vec![
                 prev_btn.upcast(),
                 next_btn.upcast(),
-                info_bar.upcast(),
+                info_bar.clone().upcast(),
                 window_controls.upcast(),
-                bar.upcast(),
+                control_bar.upcast(),
             ],
             chrome_timer: TimerSlot::default(),
             indicator_timer: TimerSlot::default(),
@@ -303,16 +361,32 @@ impl App {
 
         app.setup_actions(gtk_app);
         app.setup_controllers();
-        app.connect_window_signals(&more_btn, &subtitle_btn, &speed_btn, context_model);
+        app.connect_window_signals(
+            &info_bar,
+            &zoom_btn,
+            &reset_rotation_btn,
+            &more_btn,
+            &tracks_btn,
+            &speed_btn,
+            &volume_btn,
+            &volume_scale,
+            context_model,
+        );
 
         app
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn connect_window_signals(
         self: &Rc<Self>,
+        info_bar: &gtk::MenuButton,
+        zoom_btn: &gtk::MenuButton,
+        reset_rotation_btn: &gtk::Button,
         more_btn: &gtk::MenuButton,
-        subtitle_btn: &gtk::MenuButton,
+        tracks_btn: &gtk::MenuButton,
         speed_btn: &gtk::MenuButton,
+        volume_btn: &gtk::MenuButton,
+        volume_scale: &gtk::Scale,
         context_model: gio::Menu,
     ) {
         let app = self;
@@ -338,33 +412,53 @@ impl App {
                 }
             }
         ));
-        more_btn.connect_active_notify(clone!(
+        info_bar.connect_active_notify(clone!(
             #[strong(rename_to = app)]
             app,
             move |button| {
-                app.menu_open.set(button.is_active());
-                // Opening can move the pointer onto the popover surface
-                // before GTK reports it active, briefly firing the window
-                // leave handler. Reveal again after that race; while open,
-                // menu_open blocks every later fade. Closing starts a fresh
-                // timeout in the same call.
-                app.show_chrome();
+                let active = button.is_active();
+                if active {
+                    app.refresh_metadata_popover();
+                } else {
+                    app.cancel_metadata_query(false);
+                }
+                app.on_menu_active(active);
             }
         ));
-        subtitle_btn.connect_active_notify(clone!(
+        for button in [more_btn, zoom_btn, tracks_btn, speed_btn, volume_btn] {
+            button.connect_active_notify(clone!(
+                #[strong(rename_to = app)]
+                app,
+                move |button| {
+                    app.on_menu_active(button.is_active());
+                }
+            ));
+        }
+        reset_rotation_btn.connect_clicked(clone!(
             #[strong(rename_to = app)]
             app,
-            move |button| {
-                app.menu_open.set(button.is_active());
-                app.show_chrome();
+            move |_| {
+                app.execute_command(Command::ResetRotation);
             }
         ));
-        speed_btn.connect_active_notify(clone!(
+        volume_scale.connect_value_changed(clone!(
             #[strong(rename_to = app)]
             app,
-            move |button| {
-                app.menu_open.set(button.is_active());
-                app.show_chrome();
+            move |scale| {
+                if app.updating_volume_scale.get() {
+                    return;
+                }
+                let percent = scale.value().round();
+                app.volume_value_label.set_text(&format!("{percent:.0}%"));
+                app.execute_command(Command::SetVolume(percent / 100.0));
+            }
+        ));
+        app.win.connect_default_width_notify(clone!(
+            #[weak]
+            app,
+            move |_| {
+                app.fitted_for.set(None);
+                app.fit_seek_bar();
             }
         ));
         let context_menu = OnceCell::new();
@@ -389,8 +483,7 @@ impl App {
                         #[weak]
                         app,
                         move |menu| {
-                            app.menu_open.set(menu.is_visible());
-                            app.show_chrome();
+                            app.on_menu_active(menu.is_visible());
                         }
                     ));
 
@@ -505,7 +598,13 @@ impl App {
             #[strong]
             app,
             move |zoom_percent| {
-                app.flash(&format!("{zoom_percent:.0}%"));
+                app.update_zoom_label();
+                app.update_rotation_controls();
+                if app.view.is_pannable() {
+                    app.flash(&format!("{zoom_percent:.0}% · Drag or use arrows to pan"));
+                } else {
+                    app.flash(&format!("{zoom_percent:.0}%"));
+                }
                 app.update_save_enabled();
                 app.schedule_svg_rerender();
             }
@@ -1026,11 +1125,15 @@ impl App {
 
 /// Empty / error state (FR-1.4/1.5). Real buttons give both choices distinct
 /// accessible names and normal keyboard focus.
-fn build_status_area() -> (gtk::Box, gtk::Label) {
+fn build_status_area() -> (gtk::Box, gtk::Label, gtk::Label) {
     let status = gtk::Label::new(Some("Open a file or folder…"));
     status.set_wrap(true);
     status.set_justify(gtk::Justification::Center);
     status.add_css_class("status");
+    let status_hint = gtk::Label::new(Some("Or drag and drop a photo or video here"));
+    status_hint.set_wrap(true);
+    status_hint.set_justify(gtk::Justification::Center);
+    status_hint.add_css_class("status-hint");
     let open_file_btn = gtk::Button::with_label("Open File…");
     open_file_btn.set_action_name(Some(&Action::OpenFile.detailed_name()));
     let open_folder_btn = gtk::Button::with_label("Open Folder…");
@@ -1043,36 +1146,68 @@ fn build_status_area() -> (gtk::Box, gtk::Label) {
     let status_area = gtk::Box::new(gtk::Orientation::Vertical, 12);
     status_area.set_halign(gtk::Align::Center);
     status_area.set_valign(gtk::Align::Center);
+    status_area.set_margin_start(16);
+    status_area.set_margin_end(16);
     status_area.append(&status);
+    status_area.append(&status_hint);
     status_area.append(&status_actions);
-    (status_area, status)
+    (status_area, status, status_hint)
 }
 
-/// Top-left pill showing the current filename and folder position (FR-3.4, FR-6.2).
-fn build_info_bar() -> (gtk::Box, gtk::Label, gtk::Label) {
-    let info_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+/// Top-left clickable pill showing filename, position, and local metadata popover.
+fn build_info_bar() -> (
+    gtk::MenuButton,
+    gtk::Separator,
+    gtk::Label,
+    gtk::Label,
+    gtk::Box,
+) {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let name_label = gtk::Label::new(None);
+    name_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    name_label.set_max_width_chars(28);
+    content.append(&name_label);
+    let info_separator = gtk::Separator::new(gtk::Orientation::Vertical);
+    content.append(&info_separator);
+    let pos_label = gtk::Label::new(None);
+    pos_label.add_css_class("position");
+    content.append(&pos_label);
+
+    let metadata_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    metadata_box.add_css_class("metadata-popover");
+    let popover = gtk::Popover::builder()
+        .child(&metadata_box)
+        .autohide(true)
+        .build();
+
+    let info_bar = gtk::MenuButton::builder()
+        .child(&content)
+        .popover(&popover)
+        .tooltip_text("File details")
+        .build();
     info_bar.add_css_class("osd-surface");
     info_bar.add_css_class("info-bar");
     info_bar.set_halign(gtk::Align::Start);
     info_bar.set_valign(gtk::Align::Start);
     info_bar.set_visible(false);
-    let name_label = gtk::Label::new(None);
-    name_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    name_label.set_max_width_chars(28);
-    info_bar.append(&name_label);
-    let pos_label = gtk::Label::new(None);
-    pos_label.add_css_class("position");
-    info_bar.append(&pos_label);
-    (info_bar, name_label, pos_label)
+    (
+        info_bar,
+        info_separator,
+        name_label,
+        pos_label,
+        metadata_box,
+    )
 }
 
-/// Top-right window controls (fullscreen, close) separated from media actions (FR-6.3/6.7).
-fn build_window_controls() -> gtk::Box {
+/// Top-right controls: More, separator, fullscreen, close across all media types.
+fn build_window_controls(more_btn: &gtk::MenuButton) -> gtk::Box {
     let window_controls = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     window_controls.add_css_class("osd-surface");
     window_controls.add_css_class("window-controls");
     window_controls.set_halign(gtk::Align::End);
     window_controls.set_valign(gtk::Align::Start);
+    window_controls.append(more_btn);
+    window_controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     let fullscreen_btn = bar_button(
         "kina-view-fullscreen-symbolic",
         &Action::Fullscreen.detailed_name(),
@@ -1088,57 +1223,182 @@ fn build_window_controls() -> gtk::Box {
     window_controls
 }
 
-fn build_photo_controls() -> (gtk::Box, gtk::Button, gtk::Button) {
-    let photo_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let rotate_ccw = bar_button(
+fn build_volume_button() -> (gtk::MenuButton, gtk::Scale, gtk::Label) {
+    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 150.0, 1.0);
+    scale.set_size_request(140, -1);
+    scale.set_draw_value(false);
+    scale.set_value(100.0);
+    scale.update_property(&[gtk::accessible::Property::Label("Volume")]);
+    let value_label = gtk::Label::new(Some("100%"));
+    value_label.set_width_chars(4);
+    value_label.add_css_class("dim");
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.add_css_class("volume-popover");
+    row.append(&scale);
+    row.append(&value_label);
+    let popover = gtk::Popover::builder().child(&row).autohide(true).build();
+    let button = gtk::MenuButton::builder()
+        .popover(&popover)
+        .tooltip_text("Adjust volume")
+        .build();
+    button.set_direction(gtk::ArrowType::Up);
+    button.set_always_show_arrow(true);
+    button.add_css_class("flat");
+    button.add_css_class("volume-chevron");
+    (button, scale, value_label)
+}
+
+fn zoom_menu_model() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let modes = gio::Menu::new();
+    modes.append(
+        Some("Fit to Window"),
+        Some(&Action::ZoomFit.detailed_name()),
+    );
+    modes.append(
+        Some("Actual Size (100%)"),
+        Some(&Action::ZoomActual.detailed_name()),
+    );
+    let steps = gio::Menu::new();
+    steps.append(Some("Zoom In"), Some(&Action::ZoomIn.detailed_name()));
+    steps.append(Some("Zoom Out"), Some(&Action::ZoomOut.detailed_name()));
+    menu.append_section(None, &modes);
+    menu.append_section(None, &steps);
+    menu
+}
+
+#[allow(clippy::type_complexity)]
+fn build_photo_controls() -> (
+    gtk::Box,
+    gtk::Button,
+    gtk::Separator,
+    gtk::MenuButton,
+    gtk::Label,
+    gtk::Button,
+    gtk::Box,
+    gtk::Label,
+    gtk::Button,
+    gtk::Separator,
+    gtk::Button,
+    gtk::Button,
+) {
+    let photo_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let animation_btn = bar_button(
+        "kina-media-playback-pause-symbolic",
+        &Action::PlayPause.detailed_name(),
+        "Pause animation",
+    );
+    animation_btn.set_visible(false);
+    let animation_separator = gtk::Separator::new(gtk::Orientation::Vertical);
+    animation_separator.set_visible(false);
+    photo_controls.append(&animation_btn);
+    photo_controls.append(&animation_separator);
+
+    let zoom_label = gtk::Label::new(Some("Fit"));
+    let zoom_menu = zoom_menu_model();
+    let zoom_btn = gtk::MenuButton::builder()
+        .child(&zoom_label)
+        .menu_model(&zoom_menu)
+        .tooltip_text("Zoom level")
+        .build();
+    zoom_btn.set_always_show_arrow(true);
+    zoom_btn.add_css_class("flat");
+    zoom_btn.add_css_class("text-control");
+    photo_controls.append(&zoom_btn);
+
+    photo_controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+
+    let rotate_ccw_btn = bar_button(
         "kina-object-rotate-left-symbolic",
         &Action::RotateCounterclockwise.detailed_name(),
-        "Rotate left",
+        "Rotate left (Shift+R)",
     );
-    let rotate_cw = bar_button(
+    let rotate_cw_btn = bar_button(
         "kina-object-rotate-right-symbolic",
         &Action::RotateClockwise.detailed_name(),
-        "Rotate right",
+        "Rotate right (R)",
     );
-    photo_controls.append(&rotate_ccw);
-    photo_controls.append(&rotate_cw);
-    let markup_btn = bar_button(
-        "kina-document-edit-symbolic",
-        &Action::Markup.detailed_name(),
-        "Quick Markup",
-    );
-    photo_controls.append(&markup_btn);
-    // Save appears only once an editable image has a pending rotation;
-    // an inert floppy icon reads as a broken control (FR-5.4).
-    let save_btn = bar_button(
-        "kina-document-save-symbolic",
-        &Action::Save.detailed_name(),
-        "Save rotation to file",
-    );
+    photo_controls.append(&rotate_ccw_btn);
+    photo_controls.append(&rotate_cw_btn);
+
+    let rotation_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    rotation_controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    let rotation_status_label = gtk::Label::new(None);
+    rotation_status_label.add_css_class("rotation-status");
+    rotation_controls.append(&rotation_status_label);
+    let reset_rotation_btn = gtk::Button::with_label("Reset");
+    reset_rotation_btn.set_tooltip_text(Some("Reset pending view rotation"));
+    reset_rotation_btn.add_css_class("flat");
+    reset_rotation_btn.add_css_class("text-control");
+    rotation_controls.append(&reset_rotation_btn);
+    let save_btn = gtk::Button::with_label("Save rotation to file");
+    save_btn.set_action_name(Some(&Action::Save.detailed_name()));
+    save_btn.set_tooltip_text(Some("Save rotation to file (S)"));
+    save_btn.add_css_class("flat");
+    save_btn.add_css_class("text-control");
+    save_btn.add_css_class("accent-action");
     save_btn.set_visible(false);
-    photo_controls.append(&save_btn);
+    rotation_controls.append(&save_btn);
+    rotation_controls.set_visible(false);
+    photo_controls.append(&rotation_controls);
+
+    let markup_separator = gtk::Separator::new(gtk::Orientation::Vertical);
+    photo_controls.append(&markup_separator);
+
+    let markup_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let markup_icon = gtk::Image::from_icon_name("kina-document-edit-symbolic");
+    let markup_label = gtk::Label::new(Some("Markup"));
+    markup_box.append(&markup_icon);
+    markup_box.append(&markup_label);
+    let markup_btn = gtk::Button::builder()
+        .child(&markup_box)
+        .tooltip_text("Quick Markup (A)")
+        .build();
+    markup_btn.set_action_name(Some(&Action::Markup.detailed_name()));
+    markup_btn.add_css_class("flat");
+    markup_btn.add_css_class("text-control");
+    photo_controls.append(&markup_btn);
+
     photo_controls.set_visible(false);
-    (photo_controls, markup_btn, save_btn)
+    (
+        photo_controls,
+        animation_btn,
+        animation_separator,
+        zoom_btn,
+        zoom_label,
+        rotate_ccw_btn,
+        rotation_controls,
+        rotation_status_label,
+        reset_rotation_btn,
+        markup_separator,
+        markup_btn,
+        save_btn,
+    )
 }
 
 /// Focused Quick Markup toolbar that replaces normal controls while drawing.
 fn build_markup_controls() -> (gtk::Box, gtk::ToggleButton, gtk::ToggleButton) {
-    let markup_controls = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let markup_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     markup_controls.add_css_class("markup-controls");
     let markup_tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     markup_tools.set_halign(gtk::Align::Center);
     let markup_decisions = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     markup_decisions.set_halign(gtk::Align::Center);
+
     let markup_box_btn = gtk::ToggleButton::with_label("Box");
     markup_box_btn.set_action_name(Some(&Action::MarkupBox.detailed_name()));
     markup_box_btn.set_tooltip_text(Some("Draw a box (B)"));
     markup_box_btn.add_css_class("flat");
+    markup_box_btn.add_css_class("text-control");
     markup_box_btn.set_active(true);
+
     let markup_arrow_btn = gtk::ToggleButton::with_label("Arrow");
     markup_arrow_btn.set_group(Some(&markup_box_btn));
     markup_arrow_btn.set_action_name(Some(&Action::MarkupArrow.detailed_name()));
     markup_arrow_btn.set_tooltip_text(Some("Draw an arrow (Shift+A)"));
     markup_arrow_btn.add_css_class("flat");
+    markup_arrow_btn.add_css_class("text-control");
+
     markup_tools.append(&markup_box_btn);
     markup_tools.append(&markup_arrow_btn);
     markup_tools.append(&bar_button(
@@ -1146,25 +1406,30 @@ fn build_markup_controls() -> (gtk::Box, gtk::ToggleButton, gtk::ToggleButton) {
         &Action::Undo.detailed_name(),
         "Undo last annotation (Ctrl+Z)",
     ));
-    markup_decisions.append(&bar_button(
-        "kina-edit-clear-all-symbolic",
-        &Action::MarkupClear.detailed_name(),
-        "Clear all annotations; Ctrl+Z restores them (C)",
-    ));
-    markup_decisions.append(&bar_button(
-        "kina-window-close-symbolic",
-        &Action::Markup.detailed_name(),
-        "Cancel Quick Markup (A or Escape)",
-    ));
-    let copy_markup_btn = bar_button(
-        "kina-edit-copy-symbolic",
-        &Action::MarkupCopy.detailed_name(),
-        "Copy annotated image (Ctrl+C)",
-    );
-    copy_markup_btn.remove_css_class("flat");
-    copy_markup_btn.add_css_class("markup-copy");
+    let clear_btn = gtk::Button::with_label("Clear all");
+    clear_btn.set_action_name(Some(&Action::MarkupClear.detailed_name()));
+    clear_btn.set_tooltip_text(Some("Clear all annotations; Ctrl+Z restores them (C)"));
+    clear_btn.add_css_class("flat");
+    clear_btn.add_css_class("text-control");
+    markup_tools.append(&clear_btn);
+
+    let cancel_btn = gtk::Button::with_label("Cancel");
+    cancel_btn.set_action_name(Some(&Action::Markup.detailed_name()));
+    cancel_btn.set_tooltip_text(Some("Cancel Quick Markup (A or Escape)"));
+    cancel_btn.add_css_class("flat");
+    cancel_btn.add_css_class("text-control");
+    markup_decisions.append(&cancel_btn);
+
+    let copy_markup_btn = gtk::Button::with_label("Copy image");
+    copy_markup_btn.set_action_name(Some(&Action::MarkupCopy.detailed_name()));
+    copy_markup_btn.set_tooltip_text(Some("Copy annotated image (Ctrl+C)"));
+    copy_markup_btn.add_css_class("flat");
+    copy_markup_btn.add_css_class("text-control");
+    copy_markup_btn.add_css_class("accent-action");
     markup_decisions.append(&copy_markup_btn);
+
     markup_controls.append(&markup_tools);
+    markup_controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     markup_controls.append(&markup_decisions);
     markup_controls.set_visible(false);
     (markup_controls, markup_box_btn, markup_arrow_btn)
@@ -1175,7 +1440,9 @@ fn build_toast() -> (gtk::Revealer, gtk::Label, gtk::Button) {
     let toast_label = gtk::Label::new(None);
     let toast_undo = gtk::Button::with_label("Undo");
     toast_undo.set_action_name(Some(&Action::Undo.detailed_name()));
+    toast_undo.add_css_class("accent-action");
     let toast_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    toast_box.add_css_class("osd-surface");
     toast_box.add_css_class("toast");
     toast_box.append(&toast_label);
     toast_box.append(&toast_undo);
@@ -1183,7 +1450,7 @@ fn build_toast() -> (gtk::Revealer, gtk::Label, gtk::Button) {
         .transition_type(gtk::RevealerTransitionType::Crossfade)
         .halign(gtk::Align::Center)
         .valign(gtk::Align::End)
-        .margin_bottom(56)
+        .margin_bottom(76)
         .child(&toast_box)
         .build();
     (toast_revealer, toast_label, toast_undo)
@@ -1250,57 +1517,175 @@ pub(super) fn playback_speed_menu() -> gio::Menu {
     menu
 }
 
-fn apply_css(background: &str) {
-    let css = format!(
+fn viewer_css(background: &str) -> String {
+    format!(
         r#"
         window {{ background-color: {background}; }}
         .chrome {{ transition: opacity 200ms ease; opacity: 1; }}
         .chrome.invisible {{ opacity: 0; }}
-        .osd-surface, .osd-btn {{ background-color: rgba(0, 0, 0, 0.62);
-            color: #eeeeee; border-radius: 9px; }}
-        .osd-btn:hover {{ background-color: rgba(0, 0, 0, 0.78); }}
-        .info-bar {{ padding: 7px 11px; margin: 12px; }}
-        .info-bar .position {{ opacity: 0.68; }}
+        .osd-surface, .osd-btn {{
+            background-color: rgba(17, 20, 27, 0.88);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
+            color: #f3f5f8;
+            border-radius: 10px;
+        }}
+        .osd-btn:hover {{ background-color: rgba(31, 36, 46, 0.94); }}
+        .info-bar {{
+            padding: 0 12px;
+            min-height: 40px;
+            margin: 12px;
+            background-image: none;
+        }}
+        .info-bar:hover {{ background-color: rgba(31, 36, 46, 0.94); }}
+        .info-bar:focus-visible {{
+            outline: 2px solid var(--accent-bg-color, #b7e5d4);
+            outline-offset: -3px;
+        }}
+        .info-bar .position {{ opacity: 0.72; }}
+        .info-bar separator {{
+            min-width: 1px;
+            margin: 10px 2px;
+            background-color: rgba(255, 255, 255, 0.22);
+        }}
         .window-controls {{ padding: 2px; margin: 12px; }}
-        .window-controls button, .osd-bar button, .osd-bar menubutton > button {{
-            min-width: 36px; min-height: 36px; padding: 0; border-radius: 7px;
-            color: #eeeeee; background-color: transparent;
-            background-image: none; border: none; box-shadow: none; }}
+        .window-controls button, .window-controls menubutton > button,
+        .osd-bar button, .osd-bar menubutton > button {{
+            min-width: 40px;
+            min-height: 40px;
+            padding: 0;
+            border-radius: 8px;
+            color: #f3f5f8;
+            background-color: transparent;
+            background-image: none;
+            border: none;
+            box-shadow: none;
+        }}
+        .osd-bar button.text-control, .osd-bar menubutton.text-control > button,
+        .osd-bar .markup-controls togglebutton.text-control {{
+            min-width: 0;
+            padding: 0 12px;
+            font-weight: 500;
+        }}
+        .osd-bar menubutton.volume-chevron > button {{
+            min-width: 24px;
+            padding: 0 4px;
+        }}
         .window-controls image, .osd-bar image, .osd-btn image {{
-            -gtk-icon-size: 16px; }}
-        .window-controls button:hover, .osd-bar button:hover,
-        .osd-bar menubutton > button:hover {{
-            background-color: rgba(255, 255, 255, 0.14); }}
-        .window-controls button:active, .osd-bar button:active,
-        .osd-bar menubutton > button:active, .osd-btn:active {{
-            background-color: rgba(255, 255, 255, 0.24); }}
-        .window-controls button:focus-visible, .osd-bar button:focus-visible,
-        .osd-bar menubutton > button:focus-visible, .osd-btn:focus-visible {{
-            outline: 2px solid #eeeeee; outline-offset: -3px; }}
-        .window-controls button:disabled, .osd-bar button:disabled,
-        .osd-bar menubutton > button:disabled, .osd-btn:disabled {{
-            color: rgba(238, 238, 238, 0.38); }}
-        .indicator {{ transition: opacity 200ms ease; opacity: 1;
-            background-color: rgba(0, 0, 0, 0.55); color: #eeeeee;
-            padding: 4px 12px; margin: 12px; border-radius: 6px; }}
+            -gtk-icon-size: 18px;
+        }}
+        .window-controls button:hover, .window-controls menubutton > button:hover,
+        .osd-bar button:hover, .osd-bar menubutton > button:hover {{
+            background-color: rgba(255, 255, 255, 0.14);
+        }}
+        .window-controls button:active, .window-controls menubutton > button:active,
+        .osd-bar button:active, .osd-bar menubutton > button:active, .osd-btn:active {{
+            background-color: rgba(255, 255, 255, 0.24);
+        }}
+        .window-controls button:focus-visible, .window-controls menubutton > button:focus-visible,
+        .osd-bar button:focus-visible, .osd-bar menubutton > button:focus-visible,
+        .osd-btn:focus-visible {{
+            outline: 2px solid var(--accent-bg-color, #b7e5d4);
+            outline-offset: -3px;
+        }}
+        .window-controls button:disabled, .window-controls menubutton > button:disabled,
+        .osd-bar button:disabled, .osd-bar menubutton > button:disabled, .osd-btn:disabled {{
+            color: rgba(243, 245, 248, 0.38);
+        }}
+        .osd-bar separator, .window-controls separator {{
+            min-width: 1px;
+            margin: 8px 2px;
+            background-color: rgba(255, 255, 255, 0.20);
+        }}
+        .indicator {{
+            transition: opacity 200ms ease;
+            opacity: 1;
+            background-color: rgba(17, 20, 27, 0.88);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
+            color: #f3f5f8;
+            padding: 6px 14px;
+            margin: 12px;
+            border-radius: 8px;
+            font-weight: 500;
+        }}
         .indicator.invisible {{ opacity: 0; }}
-        .osd-btn {{ min-width: 36px; min-height: 36px; padding: 0;
-            background-image: none; border: none; box-shadow: none; }}
-        .osd-bar {{ padding: 4px 6px; margin: 12px; }}
-        .markup-controls button:checked {{ background-color: rgba(255, 255, 255, 0.22); }}
-        .osd-bar .markup-copy {{ background-color: rgba(255, 255, 255, 0.16); }}
-        .osd-bar separator {{ min-width: 1px; margin: 5px 2px;
-            background-color: rgba(255, 255, 255, 0.2); }}
-        .toast {{ background-color: rgba(25, 25, 25, 0.92); color: #eeeeee;
-            padding: 8px 14px; border-radius: 8px; }}
-        .status {{ color: #999999; font-size: 1.1em; }}
-        .status-actions button {{ background-color: rgba(25, 25, 25, 0.92);
-            color: #eeeeee; border-radius: 7px; }}
-        .status-actions button:hover {{ background-color: rgba(55, 55, 55, 0.96); }}
-        .help {{ background-color: rgba(0, 0, 0, 0.85); color: #dddddd;
-            padding: 18px 24px; border-radius: 10px; }}
+        .osd-btn {{
+            min-width: 40px;
+            min-height: 40px;
+            padding: 0;
+            background-image: none;
+        }}
+        .osd-bar {{ padding: 4px 6px; }}
+        .markup-hint {{
+            padding: 4px 12px;
+            border-radius: 8px;
+            font-size: 0.9em;
+            color: rgba(243, 245, 248, 0.88);
+        }}
+        .rotation-status {{
+            padding: 0 6px;
+            font-size: 0.92em;
+            color: rgba(243, 245, 248, 0.82);
+        }}
+        .markup-controls togglebutton:checked,
+        .osd-bar button.accent-action,
+        .toast button.accent-action {{
+            background-color: var(--accent-bg-color, #b7e5d4);
+            color: var(--accent-fg-color, #102a23);
+            font-weight: 600;
+        }}
+        .markup-controls togglebutton:checked:hover,
+        .osd-bar button.accent-action:hover,
+        .toast button.accent-action:hover {{
+            opacity: 0.92;
+        }}
+        .osd-bar button.accent-action:disabled {{
+            background-color: rgba(255, 255, 255, 0.12);
+            color: rgba(243, 245, 248, 0.38);
+        }}
+        .toast {{ padding: 8px 14px; }}
+        .toast button.accent-action {{
+            border-radius: 7px;
+            padding: 4px 12px;
+            border: none;
+            box-shadow: none;
+            background-image: none;
+        }}
+        .status {{ color: #d8dee9; font-size: 1.1em; }}
+        .status-hint {{ color: rgba(216, 222, 233, 0.65); font-size: 0.95em; }}
+        .status-actions button {{
+            background-color: rgba(17, 20, 27, 0.88);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            color: #f3f5f8;
+            border-radius: 8px;
+            padding: 6px 14px;
+            background-image: none;
+        }}
+        .status-actions button:hover {{ background-color: rgba(31, 36, 46, 0.95); }}
+        .help {{
+            background-color: rgba(17, 20, 27, 0.94);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.40);
+            color: #e6ebf2;
+            padding: 18px 24px;
+            border-radius: 12px;
+        }}
+        .metadata-popover {{ padding: 12px 14px; }}
+        .metadata-title {{ font-weight: 600; margin-bottom: 4px; }}
+        .metadata-key {{ opacity: 0.68; min-width: 84px; }}
+        .metadata-warning {{
+            color: var(--accent-bg-color, #b7e5d4);
+            font-size: 0.9em;
+            margin-bottom: 4px;
+        }}
+        .volume-popover {{ padding: 8px 12px; }}
         "#
-    );
+    )
+}
+
+fn apply_css(background: &str) {
+    let css = viewer_css(background);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&css);
     if let Some(display) = gdk::Display::default() {
@@ -1312,9 +1697,11 @@ fn apply_css(background: &str) {
     }
 }
 
-/// Both menus share command models and dynamic sections, while right-click
-/// retains direct photo controls for use when the toolbar is hidden.
+/// Both menus share command groups and put Move to Trash last after a divider.
+/// `More` shows dynamic overflow sections only when narrow windows hide controls;
+/// right-click keeps direct media actions available when the toolbar is hidden.
 fn viewer_menu_models(
+    overflow: &gio::Menu,
     markup: &gio::Menu,
     audio: &gio::Menu,
     subtitles: &gio::Menu,
@@ -1338,6 +1725,8 @@ fn viewer_menu_models(
         Some("Keyboard Shortcuts"),
         Some(&Action::Help.detailed_name()),
     );
+    let trash = gio::Menu::new();
+    trash.append(Some("Move to Trash"), Some(&Action::Trash.detailed_name()));
 
     let more = gio::Menu::new();
     more.append_section(None, &open);
@@ -1346,6 +1735,9 @@ fn viewer_menu_models(
     groups.append_submenu(Some("View"), &view);
     groups.append_submenu(Some("Navigate"), &navigate);
     more.append_section(None, &groups);
+    more.append_section(None, overflow);
+    more.append_section(None, &help);
+    more.append_section(None, &trash);
 
     let context = gio::Menu::new();
     context.append_section(None, &open);
@@ -1363,12 +1755,11 @@ fn viewer_menu_models(
     context.append_section(None, &rotation);
     context.append_section(None, &navigate);
     context.append_section(None, markup);
+    context.append_section(None, audio);
+    context.append_section(None, subtitles);
+    context.append_section(None, &help);
+    context.append_section(None, &trash);
 
-    for menu in [&more, &context] {
-        menu.append_section(None, audio);
-        menu.append_section(None, subtitles);
-        menu.append_section(None, &help);
-    }
     (more, context)
 }
 
@@ -1508,10 +1899,12 @@ mod tests {
     }
 
     #[test]
-    fn still_image_more_menu_has_six_rows_and_one_level_of_typed_groups() {
+    fn still_image_more_menu_has_expected_groups_and_trash_last() {
+        let overflow = gio::Menu::new();
         let markup = gio::Menu::new();
         rebuild_markup_context(&markup, true);
-        let (more, context) = viewer_menu_models(&markup, &gio::Menu::new(), &gio::Menu::new());
+        let (more, context) =
+            viewer_menu_models(&overflow, &markup, &gio::Menu::new(), &gio::Menu::new());
         let rows = menu_rows(more.upcast_ref());
         assert_eq!(
             rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
@@ -1521,7 +1914,8 @@ mod tests {
                 "File",
                 "View",
                 "Navigate",
-                "Keyboard Shortcuts"
+                "Keyboard Shortcuts",
+                "Move to Trash",
             ]
         );
         for (index, actions) in [
@@ -1540,6 +1934,7 @@ mod tests {
             (0, Action::OpenFile),
             (1, Action::OpenFolder),
             (5, Action::Help),
+            (6, Action::Trash),
         ] {
             assert_eq!(
                 rows[index].1.as_deref(),
@@ -1564,11 +1959,14 @@ mod tests {
     }
 
     #[test]
-    fn both_menus_follow_shared_context_sections_across_media_changes() {
+    fn context_menu_and_overflow_menu_follow_media_and_narrow_state() {
+        let overflow = gio::Menu::new();
         let markup = gio::Menu::new();
         let audio_context = gio::Menu::new();
         let subtitle_context = gio::Menu::new();
-        let (more, context) = viewer_menu_models(&markup, &audio_context, &subtitle_context);
+        let (more, context) =
+            viewer_menu_models(&overflow, &markup, &audio_context, &subtitle_context);
+        let speed = playback_speed_menu();
         let audio = gio::Menu::new();
         let subtitles = gio::Menu::new();
         let changes = Rc::new(Cell::new(0));
@@ -1593,20 +1991,82 @@ mod tests {
             rebuild_subtitle_context(&subtitle_context, &subtitles, video);
             assert_eq!(changes.get(), before, "unchanged menu sections stay intact");
 
-            for menu in [&more, &context] {
-                let rows = menu_rows(menu.upcast_ref());
-                assert_eq!(
-                    rows.iter().any(|row| row.0 == "Audio Track"),
-                    video && tracks > 1
-                );
-                assert_eq!(rows.iter().any(|row| row.0 == "Subtitles"), video);
-            }
+            let context_rows = menu_rows(context.upcast_ref());
+            assert_eq!(
+                context_rows.iter().any(|row| row.0 == "Audio Track"),
+                video && tracks > 1
+            );
+            assert_eq!(context_rows.iter().any(|row| row.0 == "Subtitles"), video);
             assert!(!menu_actions(more.upcast_ref()).contains(&Action::Markup.detailed_name()));
             assert_eq!(
                 menu_actions(context.upcast_ref()).contains(&Action::Markup.detailed_name()),
                 marking
             );
+            assert_eq!(
+                context_rows.last().map(|row| row.0.as_str()),
+                Some("Move to Trash")
+            );
         }
+
+        // Narrow image overflow exposes Rotate Left once in More.
+        rebuild_overflow_menu(
+            &overflow, true, false, false, false, &speed, &subtitles, &audio, 0,
+        );
+        let narrow_image_rows = menu_rows(more.upcast_ref());
+        assert_eq!(
+            narrow_image_rows
+                .iter()
+                .filter(|row| row.0 == "Rotate Left")
+                .count(),
+            1
+        );
+
+        // Narrow video overflow groups Speed and Tracks under Settings.
+        rebuild_overflow_menu(
+            &overflow, false, true, true, true, &speed, &subtitles, &audio, 2,
+        );
+        let narrow_video_rows = menu_rows(more.upcast_ref());
+        let settings = narrow_video_rows
+            .iter()
+            .find(|row| row.0 == "Settings")
+            .and_then(|row| row.2.as_ref())
+            .expect("narrow video overflow adds Settings submenu");
+        let settings_labels = menu_rows(settings)
+            .into_iter()
+            .map(|row| row.0)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            settings_labels,
+            ["Playback Speed", "Subtitles", "Audio Track"]
+        );
+    }
+
+    #[test]
+    fn file_size_formatter_uses_human_readable_units() {
+        assert_eq!(format_file_size(0), "0 B");
+        assert_eq!(format_file_size(512), "512 B");
+        assert_eq!(format_file_size(2048), "2.0 KiB");
+        assert_eq!(format_file_size(5 * 1024 * 1024), "5.0 MiB");
+    }
+
+    #[test]
+    #[ignore = "requires GTK/Wayland; run separately with --ignored --exact"]
+    fn viewer_css_parses_without_errors() {
+        gtk::init().expect("CSS parsing test requires GTK");
+        let errors = Rc::new(RefCell::new(Vec::new()));
+        let provider = gtk::CssProvider::new();
+        let errors_clone = errors.clone();
+        provider.connect_parsing_error(move |_, section, error| {
+            errors_clone
+                .borrow_mut()
+                .push(format!("{}: {}", section.to_str(), error.message()));
+        });
+        provider.load_from_string(&viewer_css("#121212"));
+        assert!(
+            errors.borrow().is_empty(),
+            "CSS parse errors: {:?}",
+            errors.borrow()
+        );
     }
 
     #[test]

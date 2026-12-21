@@ -385,6 +385,7 @@ impl App {
                 handoff.cancel();
             }
             self.fs_refresh_timer.cancel();
+            self.cancel_metadata_query(true);
             self.cancel_svg_renders();
             self.decodes.borrow_mut().cancel_all();
             self.navigation.borrow_mut().clear_current();

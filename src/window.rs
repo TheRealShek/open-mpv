@@ -52,11 +52,12 @@ const MAX_FORWARDED_KEYS: usize = 32;
 /// pixel is a usable unit of time (a ten-minute video scrubs in ~2 s
 /// steps) without turning the compact control bar into a strip.
 const SEEK_BAR_MAX_WIDTH: i32 = 320;
-/// Floor for narrow windows; below this the bar stops being aimable. The
-/// control bar sheds other things before letting the seek bar reach it —
-/// clamping here without shedding is what used to push the whole bar past
-/// the window edge and clip the position/duration readout off it.
-const SEEK_BAR_MIN_WIDTH: i32 = 96;
+/// Floor for narrow windows; below this the bar stops being aimable.
+const SEEK_BAR_MIN_WIDTH: i32 = 120;
+/// Minimum window width where image controls keep Rotate Left inline.
+const IMAGE_NARROW_WIDTH: i32 = 600;
+/// Minimum window width where video keeps seek inline before wrapping it above.
+const VIDEO_WRAP_WIDTH: i32 = 700;
 
 /// Invisible resize border along the window edges. Frameless means no
 /// client-side decorations, and the decorations are what normally carry
@@ -229,25 +230,50 @@ pub(crate) struct App {
     // Widgets and timers.
     status_area: gtk::Box,
     status: gtk::Label,
-    info_bar: gtk::Box,
+    status_hint: gtk::Label,
+    info_bar: gtk::MenuButton,
+    info_separator: gtk::Separator,
     name_label: gtk::Label,
     pos_label: gtk::Label,
+    metadata_box: gtk::Box,
+    metadata_request_id: Cell<u64>,
+    metadata_cancellable: RefCell<Option<gio::Cancellable>>,
     prev_btn: gtk::Button,
     next_btn: gtk::Button,
     normal_controls: gtk::Box,
     photo_controls: gtk::Box,
+    animation_separator: gtk::Separator,
+    zoom_label: gtk::Label,
+    rotate_ccw_btn: gtk::Button,
+    rotation_controls: gtk::Box,
+    rotation_status_label: gtk::Label,
+    markup_separator: gtk::Separator,
     markup_btn: gtk::Button,
+    markup_hint: gtk::Label,
     markup_controls: gtk::Box,
     markup_box_btn: gtk::ToggleButton,
     markup_arrow_btn: gtk::ToggleButton,
     transport: gtk::Box,
+    video_top_row: gtk::Box,
+    video_main_row: gtk::Box,
+    seek_group: gtk::Box,
     play_btn: gtk::Button,
     mute_btn: gtk::Button,
+    volume_scale: gtk::Scale,
+    volume_value_label: gtk::Label,
+    updating_volume_scale: Cell<bool>,
     speed_btn: gtk::MenuButton,
     speed_label: gtk::Label,
+    speed_menu: gio::Menu,
     displayed_rate: Cell<f64>,
     speed_action: gio::SimpleAction,
-    subtitle_btn: gtk::MenuButton,
+    tracks_btn: gtk::MenuButton,
+    tracks_menu: gio::Menu,
+    overflow_menu: gio::Menu,
+    narrow_image: Cell<bool>,
+    narrow_video_seek_wrapped: Cell<bool>,
+    narrow_video_speed_overflow: Cell<bool>,
+    narrow_video_tracks_overflow: Cell<bool>,
     markup_context_menu: gio::Menu,
     audio_menu: gio::Menu,
     audio_context_menu: gio::Menu,
@@ -256,9 +282,8 @@ pub(crate) struct App {
     subtitle_context_menu: gio::Menu,
     subtitle_action: gio::SimpleAction,
     save_btn: gtk::Button,
-    fitted_for: Cell<Option<(i32, bool)>>,
-    /// The bottom control bar; measured to size the seek bar to the room
-    /// left over beside the labels and buttons.
+    fitted_for: Cell<Option<(i32, bool, bool)>>,
+    /// The bottom control container (markup hint + pill bar).
     control_bar: gtk::Box,
     seek_bar: gtk::Scale,
     time_label: gtk::Label,
@@ -277,9 +302,8 @@ pub(crate) struct App {
     /// The always-visible empty/error actions also hold the cursor, but are
     /// tracked separately so hiding that state cannot leave the hold stuck.
     pointer_on_status: Cell<bool>,
-    /// A popover is outside the bar's widget bounds, but it still owns the
-    /// interaction: the bar must remain visible until the menu closes.
-    menu_open: Cell<bool>,
+    /// Count of currently open popovers/menus that own the interaction.
+    open_menus: Cell<u32>,
     /// Last known pointer position, so the cursor can be re-decided when
     /// the overlay fades on a timer rather than on movement.
     pointer: Cell<(f64, f64)>,
@@ -569,6 +593,7 @@ impl App {
 
     fn show_destination(self: &Rc<Self>, destination: Destination, arrival: Arrival) {
         self.fs_refresh_timer.cancel();
+        self.cancel_metadata_query(true);
         self.cancel_svg_renders();
         self.stop_animation();
         if self.view.cancel_markup() {
@@ -867,6 +892,7 @@ impl App {
             handoff.cancel();
         }
         self.fs_refresh_timer.cancel();
+        self.cancel_metadata_query(true);
         self.chrome_timer.cancel();
         self.indicator_timer.cancel();
         self.toast_timer.cancel();
@@ -1083,61 +1109,196 @@ impl App {
 
     // ----- video transport (FR-10.5) ------------------------------------
 
-    /// Keep video controls inside the window. The seek bar gives up width
-    /// first; on very narrow windows the duplicated time and mute controls
-    /// and the CC/speed menus yield before play, Trash, or the seek target
-    /// (FR-10.5/10.7).
+    /// Keep controls inside the window without losing core playback or view
+    /// actions. On narrow videos the timeline wraps above playback controls
+    /// while time, mute, and play stay visible; speed and tracks move to
+    /// `More -> Settings` dynamically. On narrow images Rotate Left overflows
+    /// into `More`.
     fn fit_seek_bar(&self) {
-        // Label width changes invalidate the fit when text is updated.
-        let key = (self.win.width(), self.transport.is_visible());
+        let width = self.win.width();
+        let video = self.transport.is_visible();
+        let photo = self.photo_controls.is_visible();
+        let key = (width, video, photo);
         if self.fitted_for.get() == Some(key) {
             return;
         }
         self.fitted_for.set(Some(key));
-        let (width, video) = key;
+
+        if photo && !video {
+            let narrow_photo = width > 0 && width < IMAGE_NARROW_WIDTH;
+            let rotated = self.view.rotation() > 0;
+            self.photo_controls
+                .set_orientation(if narrow_photo && rotated {
+                    gtk::Orientation::Vertical
+                } else {
+                    gtk::Orientation::Horizontal
+                });
+            self.narrow_image.set(narrow_photo);
+            self.set_control_visible(&self.rotate_ccw_btn, !narrow_photo);
+            self.narrow_video_seek_wrapped.set(false);
+            self.narrow_video_speed_overflow.set(false);
+            self.narrow_video_tracks_overflow.set(false);
+            self.rebuild_overflow_menu();
+            return;
+        }
         if !video {
+            self.narrow_image.set(false);
+            self.narrow_video_seek_wrapped.set(false);
+            self.narrow_video_speed_overflow.set(false);
+            self.narrow_video_tracks_overflow.set(false);
+            self.rebuild_overflow_menu();
             return;
         }
 
-        // Measure from all video controls restored, with the seek bar
-        // contributing nothing, so `others` is everything around it.
+        self.narrow_image.set(false);
+        let wrap_seek = width > 0 && width < VIDEO_WRAP_WIDTH;
+        // Avoid reparenting the seek bar mid-scrub so GTK never cancels or
+        // strands an active drag gesture.
+        if !self.scrubbing.get() {
+            self.set_seek_wrapped(wrap_seek);
+        } else if self.narrow_video_seek_wrapped.get() != wrap_seek {
+            self.fitted_for.set(None);
+        }
+
+        if self.narrow_video_seek_wrapped.get() || (wrap_seek && !self.scrubbing.get()) {
+            let ultra_narrow = width > 0 && width < 280;
+            self.video_top_row.set_orientation(if ultra_narrow {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+            let available = (width - 48).max(48);
+            let time_width = if ultra_narrow {
+                0
+            } else {
+                self.time_label.measure(gtk::Orientation::Horizontal, -1).0 + 12
+            };
+            let seek_width = (available - time_width).clamp(48, SEEK_BAR_MAX_WIDTH);
+            self.seek_bar.set_size_request(seek_width, -1);
+
+            // On wrapped narrow videos keep play, mute, and volume chevron visible;
+            // shed speed first, then tracks into More -> Settings.
+            self.set_control_visible(&self.time_label, true);
+            self.set_control_visible(&self.mute_btn, true);
+            self.set_control_visible(&self.speed_btn, true);
+            self.set_control_visible(&self.tracks_btn, true);
+
+            let mut overflow_speed = false;
+            let mut overflow_tracks = false;
+            let main_width =
+                |s: &Self| s.video_main_row.measure(gtk::Orientation::Horizontal, -1).0;
+            if width > 0 && main_width(self) > width - 36 {
+                self.set_control_visible(&self.speed_btn, false);
+                overflow_speed = true;
+            }
+            if width > 0 && main_width(self) > width - 36 {
+                self.set_control_visible(&self.tracks_btn, false);
+                overflow_tracks = true;
+            }
+            self.narrow_video_seek_wrapped.set(true);
+            self.narrow_video_speed_overflow.set(overflow_speed);
+            self.narrow_video_tracks_overflow.set(overflow_tracks);
+            self.rebuild_overflow_menu();
+            return;
+        }
+
+        // Wide single-row video layout.
         self.seek_bar.set_size_request(0, -1);
         self.set_control_visible(&self.time_label, true);
         self.set_control_visible(&self.mute_btn, true);
         self.set_control_visible(&self.speed_btn, true);
-        self.set_control_visible(&self.subtitle_btn, true);
+        self.set_control_visible(&self.tracks_btn, true);
         let others = |s: &Self| s.control_bar.measure(gtk::Orientation::Horizontal, -1).0;
 
+        let mut overflow_speed = false;
+        let mut overflow_tracks = false;
         let mut room = width - others(self);
         if room < SEEK_BAR_MIN_WIDTH {
-            self.set_control_visible(&self.time_label, false);
-            room = width - others(self);
-        }
-        if room < SEEK_BAR_MIN_WIDTH {
-            self.set_control_visible(&self.mute_btn, false);
-            room = width - others(self);
-        }
-        if room < SEEK_BAR_MIN_WIDTH {
-            self.set_control_visible(&self.subtitle_btn, false);
-            room = width - others(self);
-        }
-        if room < SEEK_BAR_MIN_WIDTH {
             self.set_control_visible(&self.speed_btn, false);
+            overflow_speed = true;
+            room = width - others(self);
+        }
+        if room < SEEK_BAR_MIN_WIDTH {
+            self.set_control_visible(&self.tracks_btn, false);
+            overflow_tracks = true;
             room = width - others(self);
         }
         self.seek_bar
-            .set_size_request(room.clamp(0, SEEK_BAR_MAX_WIDTH), -1);
+            .set_size_request(room.clamp(SEEK_BAR_MIN_WIDTH, SEEK_BAR_MAX_WIDTH), -1);
+        self.narrow_video_seek_wrapped.set(false);
+        self.narrow_video_speed_overflow.set(overflow_speed);
+        self.narrow_video_tracks_overflow.set(overflow_tracks);
+        self.rebuild_overflow_menu();
+    }
+
+    fn set_seek_wrapped(&self, wrapped: bool) {
+        let target_parent = if wrapped {
+            &self.video_top_row
+        } else {
+            &self.video_main_row
+        };
+        let already_in_target = self
+            .seek_group
+            .parent()
+            .is_some_and(|parent| parent == *target_parent.upcast_ref::<gtk::Widget>());
+        if !already_in_target {
+            if let Some(parent) = self.seek_group.parent().and_downcast::<gtk::Box>() {
+                parent.remove(&self.seek_group);
+            }
+            if wrapped {
+                self.video_top_row.append(&self.seek_group);
+            } else {
+                self.video_main_row
+                    .insert_child_after(&self.seek_group, Some(&self.play_btn));
+            }
+        }
+        self.set_control_visible(&self.video_top_row, wrapped);
+    }
+
+    fn rebuild_overflow_menu(&self) {
+        let video = self.is_video_showing() && !self.view.is_marking_up();
+        let photo =
+            matches!(*self.media.borrow(), MediaState::Image { .. }) && !self.view.is_marking_up();
+        let audio_track_count = self
+            .with_video(Player::audio_snapshot)
+            .map_or(0, |snapshot| snapshot.tracks.len());
+        rebuild_overflow_menu(
+            &self.overflow_menu,
+            photo && self.narrow_image.get(),
+            video,
+            self.narrow_video_speed_overflow.get(),
+            self.narrow_video_tracks_overflow.get(),
+            &self.speed_menu,
+            &self.subtitle_menu,
+            &self.audio_menu,
+            audio_track_count,
+        );
+    }
+
+    fn rebuild_tracks_menu(&self) {
+        let audio_track_count = self
+            .with_video(Player::audio_snapshot)
+            .map_or(0, |snapshot| snapshot.tracks.len());
+        rebuild_tracks_menu(
+            &self.tracks_menu,
+            &self.subtitle_menu,
+            &self.audio_menu,
+            audio_track_count,
+        );
     }
 
     fn update_subtitles(&self, snapshot: SubtitleSnapshot) {
         rebuild_subtitle_menu(&self.subtitle_menu, &snapshot);
+        self.rebuild_tracks_menu();
         self.subtitle_action
             .set_state(&snapshot.choice.action_target().to_variant());
         self.fitted_for.set(None);
+        self.rebuild_overflow_menu();
     }
 
     fn update_audio(&self, snapshot: AudioSnapshot) {
         rebuild_audio_menu(&self.audio_menu, &snapshot);
+        self.rebuild_tracks_menu();
         rebuild_audio_context(
             &self.audio_context_menu,
             &self.audio_menu,
@@ -1146,6 +1307,7 @@ impl App {
         );
         self.audio_action
             .set_state(&snapshot.choice.action_target().to_variant());
+        self.rebuild_overflow_menu();
     }
 
     fn flash_audio_choice(self: &Rc<Self>, snapshot: &AudioSnapshot) {
@@ -1204,6 +1366,7 @@ impl App {
                 },
             );
             self.update_playback_rate(player.playback_rate());
+            self.sync_volume_controls(player.volume());
         }
         let progress = self
             .player
@@ -1463,6 +1626,47 @@ impl App {
         )
     }
 
+    fn sync_volume_controls(&self, volume: f64) {
+        let percent = (volume * 100.0).round();
+        self.updating_volume_scale.set(true);
+        self.volume_scale.set_value(percent);
+        self.updating_volume_scale.set(false);
+        self.volume_value_label.set_text(&format!("{percent:.0}%"));
+    }
+
+    fn update_zoom_label(&self) {
+        let label = if self.view.is_fit_mode() {
+            "Fit".to_string()
+        } else {
+            format!("{:.0}%", self.view.zoom_percent())
+        };
+        self.zoom_label.set_text(&label);
+    }
+
+    fn update_rotation_controls(&self) {
+        let rotation = self.view.rotation();
+        let marking = self.view.is_marking_up();
+        let photo = matches!(*self.media.borrow(), MediaState::Image { .. });
+        let show = photo && !marking && rotation > 0;
+        let was_shown = self.rotation_controls.is_visible();
+        self.set_control_visible(&self.rotation_controls, show);
+        if was_shown != show {
+            self.fitted_for.set(None);
+            self.fit_seek_bar();
+        }
+        if !show {
+            return;
+        }
+        let degrees = u32::from(rotation) * 90;
+        let editable = self.save_block_reason().is_none();
+        let status = if editable {
+            format!("{degrees}° preview")
+        } else {
+            format!("{degrees}° · View only")
+        };
+        self.rotation_status_label.set_text(&status);
+    }
+
     /// Only controls relevant to the current medium occupy the bottom
     /// strip. Loading and error states leave the image unobstructed.
     fn update_control_mode(&self) {
@@ -1474,11 +1678,14 @@ impl App {
         let marking = self.view.is_marking_up();
         let markup_available = self.markup_available();
         let status = self.view.markup_status();
+        let has_multiple = self.navigation.borrow().len() > 1;
 
         self.set_control_visible(&self.normal_controls, !marking);
         self.set_control_visible(&self.photo_controls, photo && !marking);
         let animation = self.animation.borrow();
-        self.set_control_visible(&self.animation_btn, animation.is_some() && !marking);
+        let show_animation = animation.is_some() && !marking;
+        self.set_control_visible(&self.animation_btn, show_animation);
+        self.set_control_visible(&self.animation_separator, show_animation);
         if let Some(playback) = animation.as_ref() {
             self.animation_btn.set_icon_name(if playback.paused() {
                 "kina-media-playback-start-symbolic"
@@ -1493,13 +1700,14 @@ impl App {
                 }));
         }
         self.set_control_visible(&self.transport, video && !marking);
-        self.set_control_visible(&self.subtitle_btn, video && !marking);
         self.set_control_visible(&self.markup_btn, markup_available);
+        self.set_control_visible(&self.markup_separator, markup_available);
+        self.set_control_visible(&self.markup_hint, marking);
         self.set_control_visible(&self.markup_controls, marking);
         self.toast_revealer
-            .set_margin_bottom(if marking { 100 } else { 56 });
-        self.set_control_visible(&self.prev_btn, !marking);
-        self.set_control_visible(&self.next_btn, !marking);
+            .set_margin_bottom(if marking { 116 } else { 76 });
+        self.set_control_visible(&self.prev_btn, has_multiple && !marking);
+        self.set_control_visible(&self.next_btn, has_multiple && !marking);
         rebuild_markup_context(&self.markup_context_menu, markup_available);
         let audio_track_count = self
             .with_video(Player::audio_snapshot)
@@ -1511,6 +1719,7 @@ impl App {
             audio_track_count,
         );
         rebuild_subtitle_context(&self.subtitle_context_menu, &self.subtitle_menu, video);
+        self.rebuild_tracks_menu();
         self.set_control_visible(&self.control_bar, photo || video || marking);
         if let Some(status) = status {
             self.markup_box_btn
@@ -1518,8 +1727,11 @@ impl App {
             self.markup_arrow_btn
                 .set_active(status.tool == MarkupTool::Arrow);
         }
+        self.update_zoom_label();
+        self.update_rotation_controls();
         self.update_undo_enabled();
         self.fitted_for.set(None);
+        self.fit_seek_bar();
     }
 
     /// Swap the viewing controls for the transient clipboard-only markup mode.
@@ -1982,6 +2194,7 @@ impl App {
     /// flight knows it has been superseded.
     fn clear_media(&self) {
         self.opening.take();
+        self.cancel_metadata_query(true);
         self.cancel_svg_renders();
         self.fs_refresh_timer.cancel();
         self.sidecar_scans.borrow_mut().cancel_all();
@@ -1999,6 +2212,7 @@ impl App {
     /// Put a message where the image would be (FR-1.4).
     fn show_status(&self, text: &str) {
         self.status.set_text(text);
+        self.status_hint.set_visible(false);
         self.set_control_visible(&self.status_area, true);
         self.update_save_enabled();
     }
@@ -2034,6 +2248,7 @@ impl App {
         self.set_current_name(None);
         self.update_pos_label();
         self.show_status(message);
+        self.status_hint.set_visible(true);
     }
 
     /// Size the window to `size` at 100%, capped at 85% of the monitor
@@ -2126,7 +2341,8 @@ impl App {
             .and_then(|path| path.file_name())
             .map(|file_name| file_name.to_string_lossy());
         self.name_label.set_text(name.as_deref().unwrap_or(""));
-        self.name_label.set_tooltip_text(name.as_deref());
+        self.info_bar
+            .set_tooltip_text(name.as_deref().map(|_| "File details").or(name.as_deref()));
         self.set_control_visible(&self.info_bar, name.is_some());
         self.win.set_title(Some(name.as_deref().unwrap_or("Kina")));
     }
@@ -2139,7 +2355,211 @@ impl App {
                 .filter(|_| !navigation.is_empty())
                 .map_or_else(String::new, |index| position_text(index, navigation.len()))
         };
+        let has_pos = !text.is_empty();
         self.pos_label.set_text(&text);
+        self.pos_label.set_visible(has_pos);
+        self.info_separator.set_visible(has_pos);
+    }
+
+    /// Cancel any in-flight metadata query and bump the request ID so late
+    /// results cannot repopulate the popover after close, reload, or detach.
+    fn cancel_metadata_query(&self, close_popover: bool) {
+        self.metadata_request_id
+            .set(self.metadata_request_id.get().wrapping_add(1));
+        if let Some(cancellable) = self.metadata_cancellable.borrow_mut().take() {
+            cancellable.cancel();
+        }
+        if close_popover && self.info_bar.is_active() {
+            self.info_bar.popdown();
+        }
+    }
+
+    /// Populate the filename popover with immediately known local details,
+    /// then query file size and modification time asynchronously off the main loop.
+    fn refresh_metadata_popover(self: &Rc<Self>) {
+        // Cancel any previous open request before starting a fresh one.
+        self.cancel_metadata_query(false);
+        let request_id = self.metadata_request_id.get();
+        let generation = self.navigation.borrow().generation();
+
+        clear_box_children(&self.metadata_box);
+        let Some(path) = self.current_path() else {
+            add_metadata_row(&self.metadata_box, "Status", "No file open");
+            return;
+        };
+
+        let detached = self.media.borrow().detached();
+        let known_format = self.populate_known_metadata(&path, detached);
+        if detached {
+            return;
+        }
+
+        self.spawn_metadata_query(path, request_id, generation, known_format);
+    }
+
+    fn populate_known_metadata(&self, path: &Path, detached: bool) -> Option<String> {
+        let title = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let title_label = gtk::Label::new(Some(&title));
+        title_label.set_halign(gtk::Align::Start);
+        title_label.set_wrap(true);
+        title_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        title_label.set_max_width_chars(36);
+        title_label.add_css_class("metadata-title");
+        self.metadata_box.append(&title_label);
+
+        if detached {
+            let note = gtk::Label::new(Some(
+                "Source moved or removed. Trash, Save, Undo, and handoff are unavailable while this photo stays visible.",
+            ));
+            note.set_halign(gtk::Align::Start);
+            note.set_wrap(true);
+            note.set_max_width_chars(36);
+            note.add_css_class("metadata-warning");
+            self.metadata_box.append(&note);
+        }
+
+        let position = self.pos_label.text();
+        if !position.is_empty() {
+            add_metadata_row(&self.metadata_box, "Position", position.as_str());
+        }
+
+        let (known_format, known_dimensions) = self.known_media_format_and_dimensions();
+        if let Some(format) = known_format.as_deref() {
+            add_metadata_row(&self.metadata_box, "Format", format);
+        }
+        if let Some(dims) = known_dimensions.as_deref() {
+            add_metadata_row(&self.metadata_box, "Dimensions", dims);
+        }
+        if self.is_video_showing() {
+            self.append_known_video_metadata();
+        }
+        if let Some(parent) = path.parent() {
+            add_metadata_row(&self.metadata_box, "Location", &parent.to_string_lossy());
+        }
+        known_format
+    }
+
+    fn known_media_format_and_dimensions(&self) -> (Option<String>, Option<String>) {
+        let media = self.media.borrow();
+        match &*media {
+            MediaState::Image { decoded, mime, .. } => {
+                let dims = match &**decoded {
+                    Decoded::Svg { nominal, .. } => {
+                        Some(format!("{:.0} × {:.0} px (vector)", nominal.0, nominal.1))
+                    }
+                    Decoded::Static { .. } | Decoded::Animated { .. } => self
+                        .view
+                        .texture_size()
+                        .filter(|(w, h)| *w > 0 && *h > 0)
+                        .map(|(w, h)| format!("{w} × {h} px")),
+                };
+                (Some(mime.clone()), dims)
+            }
+            MediaState::Video(_) => {
+                let dims = self
+                    .view
+                    .texture_size()
+                    .filter(|(w, h)| *w > 0 && *h > 0)
+                    .map(|(w, h)| format!("{w} × {h} px"));
+                (None, dims)
+            }
+            MediaState::Empty | MediaState::Loading { .. } | MediaState::Error(_) => (None, None),
+        }
+    }
+
+    fn append_known_video_metadata(&self) {
+        if let Some(duration) = self.with_video(Player::duration).flatten()
+            && duration.is_finite()
+            && duration > 0.0
+        {
+            add_metadata_row(
+                &self.metadata_box,
+                "Duration",
+                &format_seconds(rounded_seconds(duration)),
+            );
+        }
+        if let Some(audio) = self.with_video(Player::audio_snapshot)
+            && !audio.tracks.is_empty()
+        {
+            add_metadata_row(
+                &self.metadata_box,
+                "Audio tracks",
+                &audio.tracks.len().to_string(),
+            );
+        }
+        if let Some(subs) = self.with_video(Player::subtitle_snapshot)
+            && !subs.tracks.is_empty()
+        {
+            add_metadata_row(
+                &self.metadata_box,
+                "Subtitles",
+                &subs.tracks.len().to_string(),
+            );
+        }
+    }
+
+    fn spawn_metadata_query(
+        self: &Rc<Self>,
+        path: PathBuf,
+        request_id: u64,
+        generation: u64,
+        known_format: Option<String>,
+    ) {
+        let async_rows = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        self.metadata_box.append(&async_rows);
+
+        let cancellable = gio::Cancellable::new();
+        *self.metadata_cancellable.borrow_mut() = Some(cancellable.clone());
+        let file = gio::File::for_path(&path);
+        let attrs = "standard::size,time::modified,standard::content-type";
+        file.query_info_async(
+            attrs,
+            gio::FileQueryInfoFlags::NONE,
+            glib::Priority::DEFAULT,
+            Some(&cancellable),
+            clone!(
+                #[weak(rename_to = app)]
+                self,
+                #[strong]
+                cancellable,
+                #[strong]
+                async_rows,
+                move |result| {
+                    let still_current = !app.shutting_down.get()
+                        && !cancellable.is_cancelled()
+                        && app.metadata_request_id.get() == request_id
+                        && app.navigation.borrow().generation() == generation
+                        && !app.media.borrow().detached()
+                        && app.current_path().as_deref() == Some(path.as_path());
+                    if app.metadata_request_id.get() == request_id {
+                        app.metadata_cancellable.borrow_mut().take();
+                    }
+                    if !still_current {
+                        return;
+                    }
+                    let Ok(info) = result else {
+                        return;
+                    };
+                    if known_format.is_none()
+                        && let Some(content_type) = info.content_type()
+                    {
+                        add_metadata_row(&async_rows, "Format", content_type.as_str());
+                    }
+                    if info.has_attribute("standard::size") && info.size() >= 0 {
+                        let bytes = info.size() as u64;
+                        add_metadata_row(&async_rows, "Size", &format_file_size(bytes));
+                    }
+                    if let Some(modified) = info.modification_date_time()
+                        && let Ok(text) = modified.format("%Y-%m-%d %H:%M")
+                    {
+                        add_metadata_row(&async_rows, "Modified", text.as_str());
+                    }
+                }
+            ),
+        );
     }
 
     // ----- file operations (FR-5) --------------------------------------
@@ -2508,6 +2928,7 @@ impl App {
         // RefCell borrow across that framework boundary.
         self.set_control_visible(&self.save_btn, enabled);
         self.save_btn.set_tooltip_text(Some(&tooltip));
+        self.update_rotation_controls();
         self.sync_action_enabled();
     }
 
@@ -2609,6 +3030,19 @@ impl App {
         );
     }
 
+    /// Track active popovers with a counter so switching directly between
+    /// menus never briefly releases the chrome hold.
+    fn on_menu_active(self: &Rc<Self>, active: bool) {
+        let count = self.open_menus.get();
+        let next = if active {
+            count.saturating_add(1)
+        } else {
+            count.saturating_sub(1)
+        };
+        self.open_menus.set(next);
+        self.show_chrome();
+    }
+
     /// Fade idle chrome only after focus, pointer, menu and mode holds have ended.
     fn hide_chrome(&self) {
         // Never pull the controls out from under the pointer: mid-scrub,
@@ -2619,7 +3053,7 @@ impl App {
             || chrome_is_held(
                 self.scrubbing.get(),
                 self.pointer_on_chrome.get() || self.pointer_on_status.get(),
-                self.menu_open.get(),
+                self.open_menus.get() > 0,
             )
         {
             return;
@@ -2960,12 +3394,20 @@ impl App {
             Command::ChangeVolume(direction) => {
                 self.change_volume(f64::from(direction.sign()) * 0.1);
             }
+            Command::SetVolume(volume) => {
+                self.with_video(|player| player.set_volume(volume));
+            }
             Command::ZoomIn => self.view.zoom_by(1.25, None),
             Command::ZoomOut => self.view.zoom_by(0.8, None),
             Command::ZoomFit => self.view.zoom_fit(),
             Command::ZoomActual => self.view.zoom_to(1.0, None),
             Command::ZoomToggle => self.view.toggle_fit_actual(),
             Command::Rotate(turn) => self.view.rotate_view(turn.count()),
+            Command::ResetRotation => {
+                self.view.reset_rotation();
+                self.update_save_enabled();
+                self.update_rotation_controls();
+            }
             Command::ToggleMarkup => self.toggle_markup(),
             Command::MarkupBox => self.view.set_markup_tool(MarkupTool::Box),
             Command::MarkupArrow => self.view.set_markup_tool(MarkupTool::Arrow),
@@ -3228,6 +3670,93 @@ fn rebuild_subtitle_context(context: &gio::Menu, subtitles: &gio::Menu, video: b
     context.remove_all();
     if video {
         context.append_submenu(Some("Subtitles"), subtitles);
+    }
+}
+
+fn rebuild_tracks_menu(
+    tracks_menu: &gio::Menu,
+    subtitle_menu: &gio::Menu,
+    audio_menu: &gio::Menu,
+    audio_track_count: usize,
+) {
+    tracks_menu.remove_all();
+    tracks_menu.append_submenu(Some("Subtitles"), subtitle_menu);
+    if audio_track_count > 1 {
+        tracks_menu.append_submenu(Some("Audio Track"), audio_menu);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rebuild_overflow_menu(
+    overflow: &gio::Menu,
+    overflow_rotate_left: bool,
+    video: bool,
+    overflow_speed: bool,
+    overflow_tracks: bool,
+    speed_menu: &gio::Menu,
+    subtitle_menu: &gio::Menu,
+    audio_menu: &gio::Menu,
+    audio_track_count: usize,
+) {
+    overflow.remove_all();
+    if overflow_rotate_left {
+        overflow.append(
+            Some("Rotate Left"),
+            Some(&Action::RotateCounterclockwise.detailed_name()),
+        );
+    }
+    if video && (overflow_speed || overflow_tracks) {
+        let settings = gio::Menu::new();
+        if overflow_speed {
+            settings.append_submenu(Some("Playback Speed"), speed_menu);
+        }
+        if overflow_tracks {
+            settings.append_submenu(Some("Subtitles"), subtitle_menu);
+            if audio_track_count > 1 {
+                settings.append_submenu(Some("Audio Track"), audio_menu);
+            }
+        }
+        overflow.append_submenu(Some("Settings"), &settings);
+    }
+}
+
+fn clear_box_children(container: &gtk::Box) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+}
+
+fn add_metadata_row(container: &gtk::Box, key: &str, value: &str) {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let key_label = gtk::Label::new(Some(key));
+    key_label.set_halign(gtk::Align::Start);
+    key_label.set_valign(gtk::Align::Start);
+    key_label.add_css_class("metadata-key");
+    let value_label = gtk::Label::new(Some(value));
+    value_label.set_halign(gtk::Align::Start);
+    value_label.set_hexpand(true);
+    value_label.set_wrap(true);
+    value_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    value_label.set_max_width_chars(30);
+    value_label.set_selectable(true);
+    row.append(&key_label);
+    row.append(&value_label);
+    container.append(&row);
+}
+
+fn format_file_size(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    let size = bytes as f64;
+    if size >= GIB {
+        format!("{:.1} GiB", size / GIB)
+    } else if size >= MIB {
+        format!("{:.1} MiB", size / MIB)
+    } else if size >= KIB {
+        format!("{:.1} KiB", size / KIB)
+    } else {
+        format!("{bytes} B")
     }
 }
 
