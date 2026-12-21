@@ -1725,9 +1725,12 @@ impl App {
         }
         self.controls_stack
             .set_visible_child_name(if marking { "markup" } else { "normal" });
-        self.set_control_visible(&self.photo_controls, photo && !marking);
+        // Keep the outgoing normal-page widgets visible so GtkStack can
+        // crossfade between photo/video controls and Quick Markup instead of
+        // fading out an empty pill.
+        self.set_control_visible(&self.photo_controls, photo);
         let animation = self.animation.borrow();
-        let show_animation = animation.is_some() && !marking;
+        let show_animation = animation.is_some();
         self.set_control_visible(&self.animation_btn, show_animation);
         self.set_control_visible(&self.animation_separator, show_animation);
         if let Some(playback) = animation.as_ref() {
@@ -1743,7 +1746,7 @@ impl App {
                     "Pause animation"
                 }));
         }
-        self.set_control_visible(&self.transport, video && !marking);
+        self.set_control_visible(&self.transport, video);
         self.set_control_visible(&self.markup_btn, markup_available);
         self.set_control_visible(&self.markup_separator, markup_available);
         self.markup_hint_revealer.set_reveal_child(marking);
