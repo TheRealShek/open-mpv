@@ -513,6 +513,8 @@ mod tests {
         unmapped_from_loaders: Vec<String>,
     }
 
+    /// Compares Kina's declared MIME types against installed loader MIME types.
+    /// `no_glob` entries are matched literally and suppress only unmapped-loader warnings.
     fn compare_loader_coverage(
         supported_by_kina: &std::collections::BTreeSet<String>,
         installed_loaders: &[String],
@@ -568,8 +570,8 @@ mod tests {
             "no glycin loaders installed; cannot verify format coverage"
         );
 
-        let ours = image_mime_types();
-        let diff = compare_loader_coverage(&ours, &supported, NO_GLOB);
+        let supported_by_kina = image_mime_types();
+        let diff = compare_loader_coverage(&supported_by_kina, &supported, NO_GLOB);
 
         if !diff.unmapped_from_loaders.is_empty() {
             eprintln!(
@@ -589,9 +591,14 @@ mod tests {
     fn loader_coverage_separates_blocking_gaps_from_unmapped_warnings() {
         use std::collections::BTreeSet;
 
-        let supported_by_kina = BTreeSet::from(["image/png".to_string(), "image/jxl".to_string()]);
+        let supported_by_kina = BTreeSet::from([
+            "image/bmp".to_string(),
+            "image/jxl".to_string(),
+            "image/png".to_string(),
+        ]);
         let installed_loaders = vec![
             "image/png".to_string(),
+            "image/x-bmp".to_string(),
             "image/vnd.radiance".to_string(),
             "image/x-qoi".to_string(),
         ];
