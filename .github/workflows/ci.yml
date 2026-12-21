@@ -168,7 +168,7 @@ jobs:
         if: matrix.task == 'quality'
         run: |
           install -d -m 700 "$XDG_RUNTIME_DIR"
-          dbus-run-session -- cargo test --locked
+          dbus-run-session -- cargo test --locked -- --show-output
 
       - name: Run ignored Wayland tests
         if: matrix.task == 'quality'
