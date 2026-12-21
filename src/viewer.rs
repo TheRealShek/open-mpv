@@ -683,9 +683,50 @@ impl ImageView {
         ) * 100.0
     }
 
+    /// Whether the view is currently using automatic Fit mode.
+    pub(crate) fn is_fit_mode(&self) -> bool {
+        matches!(self.imp().state.borrow().mode, Mode::Fit)
+    }
+
     /// Current view rotation in quarter turns (0..4).
     pub(crate) fn rotation(&self) -> u8 {
         self.imp().state.borrow().rotation
+    }
+
+    /// Reset pending view rotation while preserving zoom and clamping pan offset.
+    pub(crate) fn reset_rotation(&self) {
+        {
+            let mut state = self.state();
+            if state.rotation == 0 {
+                return;
+            }
+            state.rotation = 0;
+            state.offset = match state.paintable.as_ref() {
+                Some(paintable) => {
+                    let (texture_width, texture_height) = image_dims(&state, paintable);
+                    if texture_width > 0.0 && texture_height > 0.0 {
+                        let viewport = (f64::from(self.width()), f64::from(self.height()));
+                        let displayed = state.displayed_size(
+                            (texture_width, texture_height),
+                            viewport,
+                            self.surface_scale(),
+                        );
+                        clamp_offset(
+                            state.offset,
+                            displayed.0,
+                            displayed.1,
+                            viewport.0,
+                            viewport.1,
+                        )
+                    } else {
+                        (0.0, 0.0)
+                    }
+                }
+                None => (0.0, 0.0),
+            };
+        }
+        self.queue_draw();
+        self.emit_view_changed();
     }
 
     fn view_transform(&self) -> Option<ViewTransform> {

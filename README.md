@@ -86,8 +86,15 @@ disabled.
 ## Controls
 
 Move the pointer or press `Tab` / `Shift+Tab` to show the controls.
-Right-click the media or click the three-dot button for more options, and press
-`?` to view every active shortcut.
+Click the filename pill in the top-left corner to inspect local file details.
+Use the top-right three-dot button (`More`) or right-click the media for file
+commands, `Move to Trash`, and shortcuts, and press `?` to view every active
+shortcut. Side navigation arrows appear only when a folder has multiple files.
+
+The bottom bar adapts to the current file: still images show the `Fit` / zoom
+menu, both rotations, and `Markup`; rotating reveals a preview or view-only
+status, `Reset`, and `Save rotation to file` for editable formats; videos keep
+playback, timeline, speed, volume, and `Tracks` controls up front.
 
 Hold the middle mouse button to drag the window at any zoom, or middle-click
 without dragging to switch between fit and actual size. Left-drag pans when the

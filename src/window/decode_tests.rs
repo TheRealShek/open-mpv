@@ -1568,6 +1568,22 @@ fn process_tree_pss(pid: u32) -> (u64, usize) {
 
 /// Unmapped widgets exercise focus ownership and allocation without taking
 /// desktop focus. Real key routing and spoken feedback are separate checks.
+fn find_action_widget(root: &impl IsA<gtk::Widget>, action_name: &str) -> Option<gtk::Widget> {
+    let mut child = root.as_ref().first_child();
+    while let Some(widget) = child {
+        if let Ok(actionable) = widget.clone().dynamic_cast::<gtk::Actionable>()
+            && actionable.action_name().as_deref() == Some(action_name)
+        {
+            return Some(widget);
+        }
+        if let Some(found) = find_action_widget(&widget, action_name) {
+            return Some(found);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
 #[test]
 #[ignore = "requires a desktop session; run separately from other GTK tests"]
 fn accessible_controls_follow_focus_modes_and_configured_help() {
@@ -1626,12 +1642,8 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
         "Copy becoming unavailable returns focus"
     );
     app.undo_action.set_enabled(true);
-    let undo = app
-        .markup_controls
-        .first_child()
-        .unwrap()
-        .last_child()
-        .unwrap();
+    let undo = find_action_widget(&app.markup_controls, &Action::Undo.detailed_name())
+        .expect("Quick Markup toolbar contains an Undo button");
     assert!(undo.grab_focus());
     app.update_undo_enabled();
     assert!(
