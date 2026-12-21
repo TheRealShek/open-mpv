@@ -1229,6 +1229,8 @@ impl App {
         }
 
         // Wide single-row video layout.
+        self.seek_group
+            .set_orientation(gtk::Orientation::Horizontal);
         self.seek_bar.set_size_request(0, -1);
         self.set_control_visible(&self.time_label, true);
         self.set_control_visible(&self.mute_btn, true);
