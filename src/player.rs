@@ -824,6 +824,13 @@ impl Player {
         change_playing(&self.playbin, &self.playback, true)
     }
 
+    /// Current playback volume (0.0..=1.5).
+    pub(crate) fn volume(&self) -> f64 {
+        self.playbin
+            .property::<f64>("volume")
+            .clamp(0.0, VOLUME_MAX)
+    }
+
     /// Set the starting volume from config (FR-8.2). The pipeline is
     /// reused across videos, so this only needs applying once.
     pub(crate) fn set_volume(&self, volume: f64) {
