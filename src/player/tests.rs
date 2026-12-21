@@ -17,6 +17,8 @@ mod imp {
         suburi: Mutex<Option<String>>,
         #[property(get, set)]
         mute: Mutex<bool>,
+        #[property(get, set)]
+        volume: Mutex<f64>,
         pub refuse: Mutex<Option<gst::StateChange>>,
         pub refuse_seek: AtomicBool,
         pub seeks: Mutex<Vec<(f64, f64)>>,

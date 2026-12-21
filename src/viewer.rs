@@ -696,18 +696,28 @@ impl ImageView {
     /// Reset pending view rotation while preserving zoom and clamping pan offset.
     pub(crate) fn reset_rotation(&self) {
         {
-            let mut st = self.state();
-            if st.rotation == 0 {
+            let mut state = self.state();
+            if state.rotation == 0 {
                 return;
             }
-            st.rotation = 0;
-            st.offset = match st.paintable.as_ref() {
+            state.rotation = 0;
+            state.offset = match state.paintable.as_ref() {
                 Some(paintable) => {
-                    let (tw, th) = image_dims(&st, paintable);
-                    if tw > 0.0 && th > 0.0 {
+                    let (texture_width, texture_height) = image_dims(&state, paintable);
+                    if texture_width > 0.0 && texture_height > 0.0 {
                         let viewport = (f64::from(self.width()), f64::from(self.height()));
-                        let displayed = st.displayed_size((tw, th), viewport, self.surface_scale());
-                        clamp_offset(st.offset, displayed.0, displayed.1, viewport.0, viewport.1)
+                        let displayed = state.displayed_size(
+                            (texture_width, texture_height),
+                            viewport,
+                            self.surface_scale(),
+                        );
+                        clamp_offset(
+                            state.offset,
+                            displayed.0,
+                            displayed.1,
+                            viewport.0,
+                            viewport.1,
+                        )
                     } else {
                         (0.0, 0.0)
                     }

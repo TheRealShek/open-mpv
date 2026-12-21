@@ -171,23 +171,11 @@ impl App {
         transport.set_visible(false);
         normal_controls.append(&transport);
 
-        let (
-            photo_controls,
-            animation_btn,
-            animation_separator,
-            zoom_btn,
-            zoom_label,
-            rotate_ccw_btn,
-            rotation_controls,
-            rotation_status_label,
-            reset_rotation_btn,
-            markup_separator,
-            markup_btn,
-            save_btn,
-        ) = build_photo_controls();
-        normal_controls.append(&photo_controls);
+        let photo = build_photo_controls();
+        normal_controls.append(&photo.container);
 
-        let (markup_controls, markup_box_btn, markup_arrow_btn) = build_markup_controls();
+        let (markup_controls, markup_controls_separator, markup_box_btn, markup_arrow_btn) =
+            build_markup_controls();
         bar.append(&markup_controls);
 
         control_bar.set_visible(false);
@@ -247,7 +235,7 @@ impl App {
             subtitle_attachments: RefCell::new(open::ScanQueue::default()),
             media: RefCell::new(MediaState::Empty),
             animation: RefCell::new(None),
-            animation_btn,
+            animation_btn: photo.animation_btn,
             cache: loader::Cache::new(16, cache_budget_bytes(config.cache_budget_mb)),
             decodes: RefCell::new(loader::Scheduler::default()),
             opening: RefCell::new(None),
@@ -263,21 +251,24 @@ impl App {
             name_label,
             pos_label,
             metadata_box,
+            metadata_position_value: RefCell::new(None),
             metadata_request_id: Cell::new(0),
             metadata_cancellable: RefCell::new(None),
             prev_btn: prev_btn.clone(),
             next_btn: next_btn.clone(),
             normal_controls,
-            photo_controls,
-            animation_separator,
-            zoom_label,
-            rotate_ccw_btn,
-            rotation_controls,
-            rotation_status_label,
-            markup_separator,
-            markup_btn,
+            photo_controls: photo.container,
+            animation_separator: photo.animation_separator,
+            zoom_label: photo.zoom_label,
+            rotate_ccw_btn: photo.rotate_ccw_btn,
+            rotation_controls: photo.rotation_controls,
+            rotation_controls_separator: photo.rotation_controls_separator,
+            rotation_status_label: photo.rotation_status_label,
+            markup_separator: photo.markup_separator,
+            markup_btn: photo.markup_btn,
             markup_hint,
             markup_controls,
+            markup_controls_separator,
             markup_box_btn,
             markup_arrow_btn,
             transport,
@@ -308,7 +299,7 @@ impl App {
             subtitle_menu,
             subtitle_context_menu,
             subtitle_action,
-            save_btn,
+            save_btn: photo.save_btn,
             fitted_for: Cell::new(None),
             control_bar: control_bar.clone(),
             seek_bar,
@@ -363,8 +354,8 @@ impl App {
         app.setup_controllers();
         app.connect_window_signals(
             &info_bar,
-            &zoom_btn,
-            &reset_rotation_btn,
+            &photo.zoom_btn,
+            &photo.reset_rotation_btn,
             &more_btn,
             &tracks_btn,
             &speed_btn,
@@ -1267,22 +1258,27 @@ fn zoom_menu_model() -> gio::Menu {
     menu
 }
 
-#[allow(clippy::type_complexity)]
-fn build_photo_controls() -> (
-    gtk::Box,
-    gtk::Button,
-    gtk::Separator,
-    gtk::MenuButton,
-    gtk::Label,
-    gtk::Button,
-    gtk::Box,
-    gtk::Label,
-    gtk::Button,
-    gtk::Separator,
-    gtk::Button,
-    gtk::Button,
-) {
-    let photo_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+struct PhotoControls {
+    container: gtk::Box,
+    animation_btn: gtk::Button,
+    animation_separator: gtk::Separator,
+    zoom_btn: gtk::MenuButton,
+    zoom_label: gtk::Label,
+    rotate_ccw_btn: gtk::Button,
+    rotation_controls: gtk::Box,
+    rotation_controls_separator: gtk::Separator,
+    rotation_status_label: gtk::Label,
+    reset_rotation_btn: gtk::Button,
+    markup_separator: gtk::Separator,
+    markup_btn: gtk::Button,
+    save_btn: gtk::Button,
+}
+
+fn build_photo_controls() -> PhotoControls {
+    let container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    container.set_halign(gtk::Align::Center);
+    let main_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    main_row.set_halign(gtk::Align::Center);
     let animation_btn = bar_button(
         "kina-media-playback-pause-symbolic",
         &Action::PlayPause.detailed_name(),
@@ -1291,8 +1287,8 @@ fn build_photo_controls() -> (
     animation_btn.set_visible(false);
     let animation_separator = gtk::Separator::new(gtk::Orientation::Vertical);
     animation_separator.set_visible(false);
-    photo_controls.append(&animation_btn);
-    photo_controls.append(&animation_separator);
+    main_row.append(&animation_btn);
+    main_row.append(&animation_separator);
 
     let zoom_label = gtk::Label::new(Some("Fit"));
     let zoom_menu = zoom_menu_model();
@@ -1304,9 +1300,9 @@ fn build_photo_controls() -> (
     zoom_btn.set_always_show_arrow(true);
     zoom_btn.add_css_class("flat");
     zoom_btn.add_css_class("text-control");
-    photo_controls.append(&zoom_btn);
+    main_row.append(&zoom_btn);
 
-    photo_controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    main_row.append(&gtk::Separator::new(gtk::Orientation::Vertical));
 
     let rotate_ccw_btn = bar_button(
         "kina-object-rotate-left-symbolic",
@@ -1318,11 +1314,13 @@ fn build_photo_controls() -> (
         &Action::RotateClockwise.detailed_name(),
         "Rotate right (R)",
     );
-    photo_controls.append(&rotate_ccw_btn);
-    photo_controls.append(&rotate_cw_btn);
+    main_row.append(&rotate_ccw_btn);
+    main_row.append(&rotate_cw_btn);
 
     let rotation_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    rotation_controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    rotation_controls.set_halign(gtk::Align::Center);
+    let rotation_controls_separator = gtk::Separator::new(gtk::Orientation::Vertical);
+    rotation_controls.append(&rotation_controls_separator);
     let rotation_status_label = gtk::Label::new(None);
     rotation_status_label.add_css_class("rotation-status");
     rotation_controls.append(&rotation_status_label);
@@ -1340,10 +1338,9 @@ fn build_photo_controls() -> (
     save_btn.set_visible(false);
     rotation_controls.append(&save_btn);
     rotation_controls.set_visible(false);
-    photo_controls.append(&rotation_controls);
 
     let markup_separator = gtk::Separator::new(gtk::Orientation::Vertical);
-    photo_controls.append(&markup_separator);
+    main_row.append(&markup_separator);
 
     let markup_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let markup_icon = gtk::Image::from_icon_name("kina-document-edit-symbolic");
@@ -1357,28 +1354,37 @@ fn build_photo_controls() -> (
     markup_btn.set_action_name(Some(&Action::Markup.detailed_name()));
     markup_btn.add_css_class("flat");
     markup_btn.add_css_class("text-control");
-    photo_controls.append(&markup_btn);
+    main_row.append(&markup_btn);
 
-    photo_controls.set_visible(false);
-    (
-        photo_controls,
+    container.append(&main_row);
+    container.append(&rotation_controls);
+    container.set_visible(false);
+    PhotoControls {
+        container,
         animation_btn,
         animation_separator,
         zoom_btn,
         zoom_label,
         rotate_ccw_btn,
         rotation_controls,
+        rotation_controls_separator,
         rotation_status_label,
         reset_rotation_btn,
         markup_separator,
         markup_btn,
         save_btn,
-    )
+    }
 }
 
 /// Focused Quick Markup toolbar that replaces normal controls while drawing.
-fn build_markup_controls() -> (gtk::Box, gtk::ToggleButton, gtk::ToggleButton) {
+fn build_markup_controls() -> (
+    gtk::Box,
+    gtk::Separator,
+    gtk::ToggleButton,
+    gtk::ToggleButton,
+) {
     let markup_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    markup_controls.set_halign(gtk::Align::Center);
     markup_controls.add_css_class("markup-controls");
     let markup_tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     markup_tools.set_halign(gtk::Align::Center);
@@ -1428,11 +1434,17 @@ fn build_markup_controls() -> (gtk::Box, gtk::ToggleButton, gtk::ToggleButton) {
     copy_markup_btn.add_css_class("accent-action");
     markup_decisions.append(&copy_markup_btn);
 
+    let markup_controls_separator = gtk::Separator::new(gtk::Orientation::Vertical);
     markup_controls.append(&markup_tools);
-    markup_controls.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    markup_controls.append(&markup_controls_separator);
     markup_controls.append(&markup_decisions);
     markup_controls.set_visible(false);
-    (markup_controls, markup_box_btn, markup_arrow_btn)
+    (
+        markup_controls,
+        markup_controls_separator,
+        markup_box_btn,
+        markup_arrow_btn,
+    )
 }
 
 /// Transient bottom toast with an undo action (FR-5.2).

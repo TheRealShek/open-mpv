@@ -236,6 +236,7 @@ pub(crate) struct App {
     name_label: gtk::Label,
     pos_label: gtk::Label,
     metadata_box: gtk::Box,
+    metadata_position_value: RefCell<Option<gtk::Label>>,
     metadata_request_id: Cell<u64>,
     metadata_cancellable: RefCell<Option<gio::Cancellable>>,
     prev_btn: gtk::Button,
@@ -246,11 +247,13 @@ pub(crate) struct App {
     zoom_label: gtk::Label,
     rotate_ccw_btn: gtk::Button,
     rotation_controls: gtk::Box,
+    rotation_controls_separator: gtk::Separator,
     rotation_status_label: gtk::Label,
     markup_separator: gtk::Separator,
     markup_btn: gtk::Button,
     markup_hint: gtk::Label,
     markup_controls: gtk::Box,
+    markup_controls_separator: gtk::Separator,
     markup_box_btn: gtk::ToggleButton,
     markup_arrow_btn: gtk::ToggleButton,
     transport: gtk::Box,
@@ -1127,14 +1130,37 @@ impl App {
         if photo && !video {
             let narrow_photo = width > 0 && width < IMAGE_NARROW_WIDTH;
             let rotated = self.view.rotation() > 0;
-            self.photo_controls
-                .set_orientation(if narrow_photo && rotated {
-                    gtk::Orientation::Vertical
-                } else {
-                    gtk::Orientation::Horizontal
-                });
+            let stack_photo = narrow_photo && rotated;
+            self.photo_controls.set_orientation(if stack_photo {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+            let stack_rotation = rotated && width > 0 && width < 420;
+            self.rotation_controls.set_orientation(if stack_rotation {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+            self.rotation_controls_separator
+                .set_visible(!stack_photo && !stack_rotation);
             self.narrow_image.set(narrow_photo);
             self.set_control_visible(&self.rotate_ccw_btn, !narrow_photo);
+            self.narrow_video_seek_wrapped.set(false);
+            self.narrow_video_speed_overflow.set(false);
+            self.narrow_video_tracks_overflow.set(false);
+            self.rebuild_overflow_menu();
+            return;
+        }
+        if self.markup_controls.is_visible() {
+            let stack_markup = width > 0 && width < 520;
+            self.markup_controls.set_orientation(if stack_markup {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            });
+            self.markup_controls_separator.set_visible(!stack_markup);
+            self.narrow_image.set(false);
             self.narrow_video_seek_wrapped.set(false);
             self.narrow_video_speed_overflow.set(false);
             self.narrow_video_tracks_overflow.set(false);
@@ -1162,7 +1188,7 @@ impl App {
 
         if self.narrow_video_seek_wrapped.get() || (wrap_seek && !self.scrubbing.get()) {
             let ultra_narrow = width > 0 && width < 280;
-            self.video_top_row.set_orientation(if ultra_narrow {
+            self.seek_group.set_orientation(if ultra_narrow {
                 gtk::Orientation::Vertical
             } else {
                 gtk::Orientation::Horizontal
@@ -2359,6 +2385,16 @@ impl App {
         self.pos_label.set_text(&text);
         self.pos_label.set_visible(has_pos);
         self.info_separator.set_visible(has_pos);
+        let has_multiple = self.navigation.borrow().len() > 1;
+        let show_arrows = has_multiple && !self.view.is_marking_up();
+        self.set_control_visible(&self.prev_btn, show_arrows);
+        self.set_control_visible(&self.next_btn, show_arrows);
+        if let Some(label) = self.metadata_position_value.borrow().as_ref() {
+            label.set_text(&text);
+            if let Some(parent) = label.parent() {
+                parent.set_visible(has_pos);
+            }
+        }
     }
 
     /// Cancel any in-flight metadata query and bump the request ID so late
@@ -2366,6 +2402,7 @@ impl App {
     fn cancel_metadata_query(&self, close_popover: bool) {
         self.metadata_request_id
             .set(self.metadata_request_id.get().wrapping_add(1));
+        self.metadata_position_value.borrow_mut().take();
         if let Some(cancellable) = self.metadata_cancellable.borrow_mut().take() {
             cancellable.cancel();
         }
@@ -2422,9 +2459,11 @@ impl App {
         }
 
         let position = self.pos_label.text();
-        if !position.is_empty() {
-            add_metadata_row(&self.metadata_box, "Position", position.as_str());
+        let pos_value = add_metadata_row(&self.metadata_box, "Position", position.as_str());
+        if let Some(parent) = pos_value.parent() {
+            parent.set_visible(!position.is_empty());
         }
+        *self.metadata_position_value.borrow_mut() = Some(pos_value);
 
         let (known_format, known_dimensions) = self.known_media_format_and_dimensions();
         if let Some(format) = known_format.as_deref() {
@@ -3726,7 +3765,7 @@ fn clear_box_children(container: &gtk::Box) {
     }
 }
 
-fn add_metadata_row(container: &gtk::Box, key: &str, value: &str) {
+fn add_metadata_row(container: &gtk::Box, key: &str, value: &str) -> gtk::Label {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let key_label = gtk::Label::new(Some(key));
     key_label.set_halign(gtk::Align::Start);
@@ -3742,6 +3781,7 @@ fn add_metadata_row(container: &gtk::Box, key: &str, value: &str) {
     row.append(&key_label);
     row.append(&value_label);
     container.append(&row);
+    value_label
 }
 
 fn format_file_size(bytes: u64) -> String {
