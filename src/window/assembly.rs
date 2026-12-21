@@ -81,8 +81,14 @@ impl App {
         markup_hint.add_css_class("osd-surface");
         markup_hint.add_css_class("markup-hint");
         markup_hint.set_halign(gtk::Align::Center);
-        markup_hint.set_visible(false);
-        control_bar.append(&markup_hint);
+        let markup_hint_revealer = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideUp)
+            .transition_duration(260)
+            .reveal_child(false)
+            .halign(gtk::Align::Center)
+            .child(&markup_hint)
+            .build();
+        control_bar.append(&markup_hint_revealer);
 
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         bar.add_css_class("osd-surface");
@@ -90,8 +96,17 @@ impl App {
         bar.set_halign(gtk::Align::Center);
         control_bar.append(&bar);
 
+        let controls_stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(280)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .interpolate_size(true)
+            .build();
+        bar.append(&controls_stack);
+
         let normal_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        bar.append(&normal_controls);
+        controls_stack.add_named(&normal_controls, Some("normal"));
 
         // Video transport: seek bar + position, hidden for images
         // (FR-10.5). The position tick runs only while this is visible.
@@ -176,7 +191,7 @@ impl App {
 
         let (markup_controls, markup_controls_separator, markup_box_btn, markup_arrow_btn) =
             build_markup_controls();
-        bar.append(&markup_controls);
+        controls_stack.add_named(&markup_controls, Some("markup"));
 
         control_bar.set_visible(false);
         overlay.add_overlay(&control_bar);
@@ -256,17 +271,19 @@ impl App {
             metadata_cancellable: RefCell::new(None),
             prev_btn: prev_btn.clone(),
             next_btn: next_btn.clone(),
+            controls_stack,
             normal_controls,
             photo_controls: photo.container,
             animation_separator: photo.animation_separator,
             zoom_label: photo.zoom_label,
             rotate_ccw_btn: photo.rotate_ccw_btn,
+            rotation_revealer: photo.rotation_revealer,
             rotation_controls: photo.rotation_controls,
             rotation_controls_separator: photo.rotation_controls_separator,
             rotation_status_label: photo.rotation_status_label,
             markup_separator: photo.markup_separator,
             markup_btn: photo.markup_btn,
-            markup_hint,
+            markup_hint_revealer,
             markup_controls,
             markup_controls_separator,
             markup_box_btn,
@@ -1165,18 +1182,18 @@ fn build_info_bar() -> (
     content.append(&pos_label);
 
     let metadata_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    metadata_box.add_css_class("metadata-popover");
     let popover = gtk::Popover::builder()
         .child(&metadata_box)
         .autohide(true)
         .build();
+    popover.add_css_class("osd-popover");
+    popover.add_css_class("metadata-popover");
 
     let info_bar = gtk::MenuButton::builder()
         .child(&content)
         .popover(&popover)
         .tooltip_text("File details")
         .build();
-    info_bar.add_css_class("osd-surface");
     info_bar.add_css_class("info-bar");
     info_bar.set_halign(gtk::Align::Start);
     info_bar.set_valign(gtk::Align::Start);
@@ -1224,10 +1241,11 @@ fn build_volume_button() -> (gtk::MenuButton, gtk::Scale, gtk::Label) {
     value_label.set_width_chars(4);
     value_label.add_css_class("dim");
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.add_css_class("volume-popover");
     row.append(&scale);
     row.append(&value_label);
     let popover = gtk::Popover::builder().child(&row).autohide(true).build();
+    popover.add_css_class("osd-popover");
+    popover.add_css_class("volume-popover");
     let button = gtk::MenuButton::builder()
         .popover(&popover)
         .tooltip_text("Adjust volume")
@@ -1265,6 +1283,7 @@ struct PhotoControls {
     zoom_btn: gtk::MenuButton,
     zoom_label: gtk::Label,
     rotate_ccw_btn: gtk::Button,
+    rotation_revealer: gtk::Revealer,
     rotation_controls: gtk::Box,
     rotation_controls_separator: gtk::Separator,
     rotation_status_label: gtk::Label,
@@ -1337,7 +1356,12 @@ fn build_photo_controls() -> PhotoControls {
     save_btn.add_css_class("accent-action");
     save_btn.set_visible(false);
     rotation_controls.append(&save_btn);
-    rotation_controls.set_visible(false);
+    let rotation_revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideRight)
+        .transition_duration(280)
+        .reveal_child(false)
+        .child(&rotation_controls)
+        .build();
 
     let markup_separator = gtk::Separator::new(gtk::Orientation::Vertical);
     main_row.append(&markup_separator);
@@ -1357,7 +1381,7 @@ fn build_photo_controls() -> PhotoControls {
     main_row.append(&markup_btn);
 
     container.append(&main_row);
-    container.append(&rotation_controls);
+    container.append(&rotation_revealer);
     container.set_visible(false);
     PhotoControls {
         container,
@@ -1366,6 +1390,7 @@ fn build_photo_controls() -> PhotoControls {
         zoom_btn,
         zoom_label,
         rotate_ccw_btn,
+        rotation_revealer,
         rotation_controls,
         rotation_controls_separator,
         rotation_status_label,
@@ -1438,7 +1463,6 @@ fn build_markup_controls() -> (
     markup_controls.append(&markup_tools);
     markup_controls.append(&markup_controls_separator);
     markup_controls.append(&markup_decisions);
-    markup_controls.set_visible(false);
     (
         markup_controls,
         markup_controls_separator,
@@ -1460,6 +1484,7 @@ fn build_toast() -> (gtk::Revealer, gtk::Label, gtk::Button) {
     toast_box.append(&toast_undo);
     let toast_revealer = gtk::Revealer::builder()
         .transition_type(gtk::RevealerTransitionType::Crossfade)
+        .transition_duration(240)
         .halign(gtk::Align::Center)
         .valign(gtk::Align::End)
         .margin_bottom(76)
@@ -1533,28 +1558,53 @@ fn viewer_css(background: &str) -> String {
     format!(
         r#"
         window {{ background-color: {background}; }}
-        .chrome {{ transition: opacity 200ms ease; opacity: 1; }}
-        .chrome.invisible {{ opacity: 0; }}
-        .osd-surface, .osd-btn {{
-            background-color: rgba(17, 20, 27, 0.88);
+        .chrome {{
+            transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+            opacity: 1;
+        }}
+        .chrome.invisible {{
+            transition: opacity 320ms cubic-bezier(0.4, 0, 0.2, 1);
+            opacity: 0;
+        }}
+        .osd-surface, .osd-btn, menubutton.info-bar > button {{
+            background-color: rgba(12, 14, 18, 0.48);
             border: 1px solid rgba(255, 255, 255, 0.14);
-            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
-            color: #f3f5f8;
-            border-radius: 10px;
-        }}
-        .osd-btn:hover {{ background-color: rgba(31, 36, 46, 0.94); }}
-        .info-bar {{
-            padding: 0 12px;
-            min-height: 40px;
-            margin: 12px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+            color: #f4f6fa;
+            border-radius: 11px;
             background-image: none;
+            transition:
+                background-color 140ms ease-out,
+                border-color 140ms ease-out,
+                color 140ms ease-out,
+                box-shadow 140ms ease-out,
+                opacity 140ms ease-out,
+                transform 100ms ease-out;
         }}
-        .info-bar:hover {{ background-color: rgba(31, 36, 46, 0.94); }}
-        .info-bar:focus-visible {{
+        .osd-btn:hover, menubutton.info-bar > button:hover {{
+            background-color: rgba(24, 28, 36, 0.64);
+            border-color: rgba(255, 255, 255, 0.20);
+        }}
+        menubutton.info-bar {{
+            background: transparent;
+            border: none;
+            box-shadow: none;
+            padding: 0;
+            margin: 12px;
+        }}
+        menubutton.info-bar > button {{
+            padding: 0 13px;
+            min-height: 38px;
+        }}
+        menubutton.info-bar > button:active {{
+            background-color: rgba(34, 40, 50, 0.72);
+            transform: scale(0.97);
+        }}
+        menubutton.info-bar > button:focus-visible {{
             outline: 2px solid var(--accent-bg-color, #b7e5d4);
             outline-offset: -3px;
         }}
-        .info-bar .position {{ opacity: 0.72; }}
+        .info-bar .position {{ opacity: 0.70; }}
         .info-bar separator {{
             min-width: 1px;
             margin: 10px 2px;
@@ -1563,20 +1613,25 @@ fn viewer_css(background: &str) -> String {
         .window-controls {{ padding: 2px; margin: 12px; }}
         .window-controls button, .window-controls menubutton > button,
         .osd-bar button, .osd-bar menubutton > button {{
-            min-width: 40px;
-            min-height: 40px;
+            min-width: 38px;
+            min-height: 38px;
             padding: 0;
             border-radius: 8px;
-            color: #f3f5f8;
+            color: #f4f6fa;
             background-color: transparent;
             background-image: none;
             border: none;
             box-shadow: none;
+            transition:
+                background-color 140ms ease-out,
+                color 140ms ease-out,
+                opacity 140ms ease-out,
+                transform 100ms ease-out;
         }}
         .osd-bar button.text-control, .osd-bar menubutton.text-control > button,
         .osd-bar .markup-controls togglebutton.text-control {{
             min-width: 0;
-            padding: 0 12px;
+            padding: 0 11px;
             font-weight: 500;
         }}
         .osd-bar menubutton.volume-chevron > button {{
@@ -1588,11 +1643,12 @@ fn viewer_css(background: &str) -> String {
         }}
         .window-controls button:hover, .window-controls menubutton > button:hover,
         .osd-bar button:hover, .osd-bar menubutton > button:hover {{
-            background-color: rgba(255, 255, 255, 0.14);
+            background-color: rgba(255, 255, 255, 0.13);
         }}
         .window-controls button:active, .window-controls menubutton > button:active,
         .osd-bar button:active, .osd-bar menubutton > button:active, .osd-btn:active {{
-            background-color: rgba(255, 255, 255, 0.24);
+            background-color: rgba(255, 255, 255, 0.22);
+            transform: scale(0.95);
         }}
         .window-controls button:focus-visible, .window-controls menubutton > button:focus-visible,
         .osd-bar button:focus-visible, .osd-bar menubutton > button:focus-visible,
@@ -1602,7 +1658,7 @@ fn viewer_css(background: &str) -> String {
         }}
         .window-controls button:disabled, .window-controls menubutton > button:disabled,
         .osd-bar button:disabled, .osd-bar menubutton > button:disabled, .osd-btn:disabled {{
-            color: rgba(243, 245, 248, 0.38);
+            color: rgba(244, 246, 250, 0.38);
         }}
         .osd-bar separator, .window-controls separator {{
             min-width: 1px;
@@ -1610,35 +1666,37 @@ fn viewer_css(background: &str) -> String {
             background-color: rgba(255, 255, 255, 0.20);
         }}
         .indicator {{
-            transition: opacity 200ms ease;
+            transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
             opacity: 1;
-            background-color: rgba(17, 20, 27, 0.88);
+            background-color: rgba(12, 14, 18, 0.56);
             border: 1px solid rgba(255, 255, 255, 0.14);
-            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
-            color: #f3f5f8;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+            color: #f4f6fa;
             padding: 6px 14px;
             margin: 12px;
-            border-radius: 8px;
+            border-radius: 9px;
             font-weight: 500;
         }}
-        .indicator.invisible {{ opacity: 0; }}
-        .osd-btn {{
-            min-width: 40px;
-            min-height: 40px;
-            padding: 0;
-            background-image: none;
+        .indicator.invisible {{
+            transition: opacity 300ms ease;
+            opacity: 0;
         }}
-        .osd-bar {{ padding: 4px 6px; }}
+        .osd-btn {{
+            min-width: 38px;
+            min-height: 38px;
+            padding: 0;
+        }}
+        .osd-bar {{ padding: 3px 5px; }}
         .markup-hint {{
             padding: 4px 12px;
-            border-radius: 8px;
+            border-radius: 9px;
             font-size: 0.9em;
-            color: rgba(243, 245, 248, 0.88);
+            color: rgba(244, 246, 250, 0.90);
         }}
         .rotation-status {{
             padding: 0 6px;
             font-size: 0.92em;
-            color: rgba(243, 245, 248, 0.82);
+            color: rgba(244, 246, 250, 0.84);
         }}
         .markup-controls togglebutton:checked,
         .osd-bar button.accent-action,
@@ -1654,9 +1712,12 @@ fn viewer_css(background: &str) -> String {
         }}
         .osd-bar button.accent-action:disabled {{
             background-color: rgba(255, 255, 255, 0.12);
-            color: rgba(243, 245, 248, 0.38);
+            color: rgba(244, 246, 250, 0.38);
         }}
-        .toast {{ padding: 8px 14px; }}
+        .toast {{
+            background-color: rgba(14, 17, 23, 0.72);
+            padding: 8px 14px;
+        }}
         .toast button.accent-action {{
             border-radius: 7px;
             padding: 4px 12px;
@@ -1667,23 +1728,40 @@ fn viewer_css(background: &str) -> String {
         .status {{ color: #d8dee9; font-size: 1.1em; }}
         .status-hint {{ color: rgba(216, 222, 233, 0.65); font-size: 0.95em; }}
         .status-actions button {{
-            background-color: rgba(17, 20, 27, 0.88);
+            background-color: rgba(12, 14, 18, 0.54);
             border: 1px solid rgba(255, 255, 255, 0.16);
-            color: #f3f5f8;
-            border-radius: 8px;
+            color: #f4f6fa;
+            border-radius: 9px;
             padding: 6px 14px;
             background-image: none;
+            transition:
+                background-color 140ms ease-out,
+                border-color 140ms ease-out,
+                transform 100ms ease-out;
         }}
-        .status-actions button:hover {{ background-color: rgba(31, 36, 46, 0.95); }}
+        .status-actions button:hover {{ background-color: rgba(28, 32, 42, 0.72); }}
+        .status-actions button:active {{ transform: scale(0.96); }}
         .help {{
-            background-color: rgba(17, 20, 27, 0.94);
+            background-color: rgba(12, 14, 18, 0.78);
             border: 1px solid rgba(255, 255, 255, 0.14);
-            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.40);
-            color: #e6ebf2;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.32);
+            color: #edf1f7;
             padding: 18px 24px;
             border-radius: 12px;
         }}
-        .metadata-popover {{ padding: 12px 14px; }}
+        popover.osd-popover > contents {{
+            background-color: rgba(14, 17, 23, 0.78);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.32);
+            color: #f4f6fa;
+            border-radius: 12px;
+            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+        }}
+        popover.osd-popover > arrow {{
+            background-color: rgba(14, 17, 23, 0.78);
+            border-color: rgba(255, 255, 255, 0.15);
+        }}
+        popover.metadata-popover > contents {{ padding: 12px 14px; }}
         .metadata-title {{ font-weight: 600; margin-bottom: 4px; }}
         .metadata-key {{ opacity: 0.68; min-width: 84px; }}
         .metadata-warning {{
@@ -1691,7 +1769,7 @@ fn viewer_css(background: &str) -> String {
             font-size: 0.9em;
             margin-bottom: 4px;
         }}
-        .volume-popover {{ padding: 8px 12px; }}
+        popover.volume-popover > contents {{ padding: 8px 12px; }}
         "#
     )
 }

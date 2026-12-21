@@ -241,17 +241,19 @@ pub(crate) struct App {
     metadata_cancellable: RefCell<Option<gio::Cancellable>>,
     prev_btn: gtk::Button,
     next_btn: gtk::Button,
+    controls_stack: gtk::Stack,
     normal_controls: gtk::Box,
     photo_controls: gtk::Box,
     animation_separator: gtk::Separator,
     zoom_label: gtk::Label,
     rotate_ccw_btn: gtk::Button,
+    rotation_revealer: gtk::Revealer,
     rotation_controls: gtk::Box,
     rotation_controls_separator: gtk::Separator,
     rotation_status_label: gtk::Label,
     markup_separator: gtk::Separator,
     markup_btn: gtk::Button,
-    markup_hint: gtk::Label,
+    markup_hint_revealer: gtk::Revealer,
     markup_controls: gtk::Box,
     markup_controls_separator: gtk::Separator,
     markup_box_btn: gtk::ToggleButton,
@@ -1142,6 +1144,11 @@ impl App {
             } else {
                 gtk::Orientation::Horizontal
             });
+            self.rotation_revealer.set_transition_type(if stack_photo {
+                gtk::RevealerTransitionType::SlideDown
+            } else {
+                gtk::RevealerTransitionType::SlideRight
+            });
             self.rotation_controls_separator
                 .set_visible(!stack_photo && !stack_rotation);
             self.narrow_image.set(narrow_photo);
@@ -1152,7 +1159,7 @@ impl App {
             self.rebuild_overflow_menu();
             return;
         }
-        if self.markup_controls.is_visible() {
+        if self.controls_stack.visible_child_name().as_deref() == Some("markup") {
             let stack_markup = width > 0 && width < 520;
             self.markup_controls.set_orientation(if stack_markup {
                 gtk::Orientation::Vertical
@@ -1676,8 +1683,11 @@ impl App {
         let marking = self.view.is_marking_up();
         let photo = matches!(*self.media.borrow(), MediaState::Image { .. });
         let show = photo && !marking && rotation > 0;
-        let was_shown = self.rotation_controls.is_visible();
-        self.set_control_visible(&self.rotation_controls, show);
+        let was_shown = self.rotation_revealer.reveals_child();
+        if !show && self.focus_is_inside(&self.rotation_controls) {
+            self.view.grab_focus();
+        }
+        self.rotation_revealer.set_reveal_child(show);
         if was_shown != show {
             self.fitted_for.set(None);
             self.fit_seek_bar();
@@ -1708,7 +1718,13 @@ impl App {
         let status = self.view.markup_status();
         let has_multiple = self.navigation.borrow().len() > 1;
 
-        self.set_control_visible(&self.normal_controls, !marking);
+        if (marking && self.focus_is_inside(&self.normal_controls))
+            || (!marking && self.focus_is_inside(&self.markup_controls))
+        {
+            self.view.grab_focus();
+        }
+        self.controls_stack
+            .set_visible_child_name(if marking { "markup" } else { "normal" });
         self.set_control_visible(&self.photo_controls, photo && !marking);
         let animation = self.animation.borrow();
         let show_animation = animation.is_some() && !marking;
@@ -1730,8 +1746,7 @@ impl App {
         self.set_control_visible(&self.transport, video && !marking);
         self.set_control_visible(&self.markup_btn, markup_available);
         self.set_control_visible(&self.markup_separator, markup_available);
-        self.set_control_visible(&self.markup_hint, marking);
-        self.set_control_visible(&self.markup_controls, marking);
+        self.markup_hint_revealer.set_reveal_child(marking);
         self.toast_revealer
             .set_margin_bottom(if marking { 116 } else { 76 });
         self.set_control_visible(&self.prev_btn, has_multiple && !marking);
