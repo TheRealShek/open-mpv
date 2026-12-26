@@ -1,18 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="sky" x2="0" y2="1">
-      <stop stop-color="#384a89"/>
-      <stop offset="1" stop-color="#172040"/>
-    </linearGradient>
-    <linearGradient id="peak" x2="0.7" y2="1">
-      <stop stop-color="#80f4d3"/>
-      <stop offset="1" stop-color="#27bad4"/>
-    </linearGradient>
+    <clipPath id="kina-tile">
+      <rect x="4" y="4" width="120" height="120" rx="28"/>
+    </clipPath>
   </defs>
-  <rect x="8" y="12" width="112" height="108" rx="26" fill="#10162e"/>
-  <rect x="8" y="8" width="112" height="108" rx="26" fill="url(#sky)"/>
-  <circle cx="88" cy="37" r="12" fill="#ffca65"/>
-  <path d="M23 90 48 53Q51 48 55 53L92 101H29Q19 101 23 90" fill="url(#peak)"/>
-  <path d="M48 101 78 68Q82 64 86 69L105 91Q111 101 99 101Z" fill="#7397ff"/>
-  <path d="M41 34Q41 28 47 31L91 58Q97 62 91 66L47 93Q41 96 41 90Z" fill="#fff" fill-opacity=".96"/>
+  <g clip-path="url(#kina-tile)">
+    <rect width="128" height="128" fill="#f3efe6"/>
+    <path fill="#1b1c20" fill-rule="evenodd" d="M30 25H51V59L86 25H105L51 80V103H30Z"/>
+    <path fill="#414b54" fill-rule="evenodd" d="M56 75L71 60L105 103H79Z"/>
+    <path fill="#85868a" fill-rule="evenodd" d="M56 75L71 60L79.7 71Z"/>
+    <rect x="4.75" y="4.75" width="118.5" height="118.5" rx="27.25" fill="none" stroke="#888888" stroke-opacity="0.32" stroke-width="1.5"/>
+  </g>
 </svg>

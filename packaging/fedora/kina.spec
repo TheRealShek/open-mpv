@@ -81,6 +81,7 @@ XDG_RUNTIME_DIR=%{_builddir}/kina-runtime \
 %{_datadir}/applications/io.github.TheRealShek.OpenMpv.desktop
 %{_datadir}/applications/io.github.TheRealShek.Kina.desktop
 %{_datadir}/icons/hicolor/scalable/apps/io.github.TheRealShek.Kina.svg
+%{_datadir}/icons/hicolor/*/apps/io.github.TheRealShek.Kina.png
 %{_datadir}/metainfo/io.github.TheRealShek.Kina.metainfo.xml
 
 %changelog

@@ -47,6 +47,11 @@ package() {
     install -Dm755 target/release/kina "$pkgdir/usr/bin/kina"
     install -Dm644 "data/$app_id.svg" \
         "$pkgdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
+    local icon_size
+    for icon_size in 16 24 32 48 64 128 256 512; do
+        install -Dm644 "data/hicolor/${icon_size}x${icon_size}/apps/$app_id.png" \
+            "$pkgdir/usr/share/icons/hicolor/${icon_size}x${icon_size}/apps/$app_id.png"
+    done
     install -Dm644 "data/$app_id.metainfo.xml" \
         "$pkgdir/usr/share/metainfo/$app_id.metainfo.xml"
     install -Dm644 "data/$app_id.desktop" \

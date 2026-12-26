@@ -60,11 +60,17 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
         self.assertIn(str(self.prefix / 'bin'), launcher.read_text())
         icon_license = self.prefix / 'share/licenses/kina/LICENSE.lucide'
         self.assertEqual(icon_license.read_bytes(), (ROOT / 'data/icons/LICENSE.lucide').read_bytes())
+        icon_sizes = (16, 24, 32, 48, 64, 128, 256, 512)
+        for size in icon_sizes:
+            png = self.prefix / f'share/icons/hicolor/{size}x{size}/apps/{APP}.png'
+            self.assertEqual(png.read_bytes(), (ROOT / f'data/hicolor/{size}x{size}/apps/{APP}.png').read_bytes())
         self.invoke('uninstall.sh')
         self.invoke('uninstall.sh')
         self.assertFalse(launcher.exists())
         self.assertFalse((self.prefix / 'bin/kina').exists())
         self.assertFalse(icon_license.exists())
+        for size in icon_sizes:
+            self.assertFalse((self.prefix / f'share/icons/hicolor/{size}x{size}/apps/{APP}.png').exists())
         self.assertEqual(config.read_text(), 'user settings')
         self.assertEqual(associations.read_text(), 'user defaults')
 
@@ -154,6 +160,21 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
                 self.invoke('install.sh', '--no-build', success=False)
                 self.invoke('uninstall.sh', success=False)
                 self.assertEqual(binary.read_text(), 'existing build')
+
+    def test_directory_icon_destination_stops_install_and_uninstall(self):
+        self.invoke('install.sh', '--no-build')
+        binary = self.prefix / 'bin/kina'
+        binary.write_text('existing build')
+        icon = self.prefix / f'share/icons/hicolor/512x512/apps/{APP}.png'
+        icon.unlink()
+        icon.mkdir()
+        result = self.invoke('install.sh', '--no-build', success=False)
+        self.assertIn('directory', result.stderr)
+        self.assertFalse(any(icon.iterdir()))
+        result = self.invoke('uninstall.sh', success=False)
+        self.assertIn('directory', result.stderr)
+        self.assertEqual(binary.read_text(), 'existing build')
+        self.assertTrue((self.prefix / f'share/applications/{APP}.desktop').exists())
 
 
 if __name__ == '__main__':
