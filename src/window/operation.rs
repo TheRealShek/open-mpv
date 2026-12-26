@@ -6,8 +6,12 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::folder::{Destination, FileSnapshot, Navigation, NavigationSetId};
+
+/// Session lifetime for the latest eligible Trash Undo offer.
+pub(super) const UNDO_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct OperationId(u64);

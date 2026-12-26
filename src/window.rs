@@ -2696,13 +2696,15 @@ impl App {
                             UndoDisposition::Offered(id) if !app.shutting_down.get() => {
                                 app.show_undo_toast("Moved to trash", id);
                             }
-                            UndoDisposition::Unavailable if !app.shutting_down.get() => {
-                                app.show_toast(
-                                    "Moved to trash. Undo is unavailable; restore it using Files.",
-                                );
+                            UndoDisposition::Unavailable => {
+                                app.undo_timer.cancel();
+                                if !app.shutting_down.get() {
+                                    app.show_toast(
+                                        "Moved to trash. Undo is unavailable; restore it using Files.",
+                                    );
+                                }
                             }
                             UndoDisposition::Offered(_)
-                            | UndoDisposition::Unavailable
                             | UndoDisposition::NewerOfferPreserved
                             | UndoDisposition::OperationSuperseded => {}
                         }
@@ -3210,7 +3212,7 @@ impl App {
         );
     }
 
-    /// Offer the exact pending Undo operation until its bounded recovery deadline.
+    /// Show transient feedback for 5 s while keeping the exact Undo offer alive for 60 s.
     fn show_undo_toast(self: &Rc<Self>, text: &str, id: UndoId) {
         self.toast_label.set_text(text);
         self.set_control_visible(&self.toast_undo, true);
@@ -3228,22 +3230,25 @@ impl App {
         );
         reset_timer(
             &self.undo_timer,
-            TOAST_TIMEOUT,
+            operation::UNDO_TIMEOUT,
             clone!(
                 #[strong(rename_to = app)]
                 self,
-                move || {
-                    let expired = app.operations.borrow_mut().expire_undo(id);
-                    if expired {
-                        if app.toast_undo_id.get() == Some(id) {
-                            app.hide_toast();
-                        } else {
-                            app.update_undo_enabled();
-                        }
-                    }
-                }
+                move || app.expire_undo(id)
             ),
         );
+    }
+
+    /// Expire the matching Undo offer; hides the toast only when it belongs to `id`.
+    fn expire_undo(&self, id: UndoId) {
+        if !self.operations.borrow_mut().expire_undo(id) {
+            return;
+        }
+        if self.toast_undo_id.get() == Some(id) {
+            self.hide_toast();
+        } else {
+            self.update_undo_enabled();
+        }
     }
 
     /// Return focus before retiring the transient feedback and its Undo button.
@@ -4680,6 +4685,31 @@ mod tests {
     }
 
     #[test]
+    fn undo_offer_outlives_toast_and_expires_once() {
+        assert_eq!(super::TOAST_TIMEOUT, std::time::Duration::from_secs(5));
+        assert_eq!(
+            super::operation::UNDO_TIMEOUT,
+            std::time::Duration::from_secs(60)
+        );
+
+        let (dir, mut navigation) = navigation_of("undo-expire", &["a.jpg"]);
+        let path = dir.join("a.jpg");
+        navigation.select(0).unwrap();
+        let mut operations = OperationCoordinator::default();
+
+        let trash = operations.start_trash(&navigation, &path).unwrap();
+        let UndoDisposition::Offered(id) = operations.finish_test_trash(trash) else {
+            panic!("Trash must offer Undo");
+        };
+
+        assert!(operations.has_undo());
+        assert!(operations.expire_undo(id));
+        assert!(!operations.has_undo());
+        assert!(!operations.expire_undo(id));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn persistent_writes_to_the_same_path_do_not_overlap() {
         let (dir, mut navigation) = navigation_of("operation-overlap", &["a.jpg"]);
         let path = dir.join("a.jpg");
@@ -4734,6 +4764,8 @@ mod tests {
         assert!(operations.start_save(&navigation, &second_path).is_none());
 
         operations.cancel_undo(&undo);
+        assert!(!operations.has_undo());
+        assert!(operations.begin_undo().is_none());
         assert!(operations.start_trash(&navigation, &second_path).is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
