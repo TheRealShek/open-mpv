@@ -3,7 +3,7 @@
 Name:           kina
 Version:        1.2.0
 Release:        1%{?dist}
-Summary:        Minimalist local photo and video viewer
+Summary:        Fast, distraction-free local photo and video viewer
 License:        MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND ISC AND MPL-2.0 AND Unicode-3.0
 URL:            https://github.com/TheRealShek/kina
 Source0:        %{name}-%{version}.tar.gz
@@ -34,8 +34,10 @@ Recommends:     gstreamer1-plugins-bad-free
 Recommends:     gstreamer1-plugins-good
 
 %description
-Kina is a fast, distraction-free viewer for local photos and videos on
-Fedora Workstation with GNOME and Wayland.
+Kina is a fast, distraction-free photo and video viewer for Linux. Open a local
+file and browse its folder in one window, with no imports, library, tracking,
+or network access. This RPM is packaged and tested for Fedora Workstation
+(GNOME on Wayland, x86-64).
 
 %prep
 %autosetup

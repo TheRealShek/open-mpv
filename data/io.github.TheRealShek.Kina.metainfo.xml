@@ -4,20 +4,21 @@
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
   <name>Kina</name>
-  <summary>View local photos and videos without distractions</summary>
+  <summary>Fast, distraction-free photo and video viewer for Linux</summary>
   <developer id="io.github.therealshek">
     <name>therealshek</name>
   </developer>
   <description>
     <p>
-      Kina is a fast, minimalist photo and video viewer for GNOME on
-      Wayland. It opens local media without a library, database, network
-      service, or persistent background process.
+      Kina is a fast photo and video viewer for Linux on Wayland. Open a local
+      file and browse its folder in one window, with no imports, library,
+      tracking, or network access. Controls stay hidden until you move the
+      pointer.
     </p>
     <p>
-      Browse a folder, zoom and rotate images, play local videos and
-      subtitles, move files to trash with undo, and copy transient Quick
-      Markup annotations without changing the source image.
+      Zoom and rotate images, play videos with audio and subtitle track
+      selection, move files to trash with undo, and copy Quick Markup
+      annotations without touching the original file.
     </p>
   </description>
   <launchable type="desktop-id">io.github.TheRealShek.Kina.desktop</launchable>

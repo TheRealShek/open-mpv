@@ -1,7 +1,10 @@
 # Contributing to Kina
 
-Kina is a fast, minimal viewer for local photos and videos, built for Fedora
-Workstation, GNOME, and Wayland with Rust, GTK4, Glycin, GStreamer, and GIO.
+Kina is a fast, minimal photo and video viewer for Linux on Wayland, written
+in Rust with GTK4, Glycin, GStreamer, and GIO. The reference RPM target is
+Fedora Workstation (GNOME on Wayland, x86-64). Arch and Omarchy on Hyprland
+have an experimental local package recipe.
+
 Before changing behavior, check the safety rules and limits below. For
 packaging and releases, see [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
 
