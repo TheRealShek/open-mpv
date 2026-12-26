@@ -281,6 +281,7 @@ impl App {
             rotation_controls: photo.rotation_controls,
             rotation_controls_separator: photo.rotation_controls_separator,
             rotation_status_label: photo.rotation_status_label,
+            reset_rotation_btn: photo.reset_rotation_btn.clone(),
             markup_separator: photo.markup_separator,
             markup_btn: photo.markup_btn,
             markup_hint_revealer,
@@ -355,6 +356,7 @@ impl App {
             indicator_timer: TimerSlot::default(),
             toast_timer: TimerSlot::default(),
             undo_timer: TimerSlot::default(),
+            loading_timer: TimerSlot::default(),
             svg_timer: TimerSlot::default(),
             svg_renders: RefCell::new(ScanQueue::default()),
             markup_action: gio::SimpleAction::new(Action::Markup.name(), None),
@@ -1137,6 +1139,7 @@ fn build_status_area() -> (gtk::Box, gtk::Label, gtk::Label) {
     let status = gtk::Label::new(Some("Open a file or folder…"));
     status.set_wrap(true);
     status.set_justify(gtk::Justification::Center);
+    status.set_accessible_role(gtk::AccessibleRole::Status);
     status.add_css_class("status");
     let status_hint = gtk::Label::new(Some("Or drag and drop a photo or video here"));
     status_hint.set_wrap(true);
@@ -1341,6 +1344,7 @@ fn build_photo_controls() -> PhotoControls {
     let rotation_controls_separator = gtk::Separator::new(gtk::Orientation::Vertical);
     rotation_controls.append(&rotation_controls_separator);
     let rotation_status_label = gtk::Label::new(None);
+    rotation_status_label.set_accessible_role(gtk::AccessibleRole::Status);
     rotation_status_label.add_css_class("rotation-status");
     rotation_controls.append(&rotation_status_label);
     let reset_rotation_btn = gtk::Button::with_label("Reset");

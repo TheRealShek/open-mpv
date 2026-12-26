@@ -181,6 +181,7 @@ impl MediaState {
 
 const TOAST_TIMEOUT: Duration = Duration::from_secs(5);
 const FLASH_TIMEOUT: Duration = Duration::from_millis(1200);
+const LOADING_DELAY: Duration = Duration::from_millis(200);
 const SVG_DEBOUNCE: Duration = Duration::from_millis(200);
 
 struct SvgRequest {
@@ -251,6 +252,7 @@ pub(crate) struct App {
     rotation_controls: gtk::Box,
     rotation_controls_separator: gtk::Separator,
     rotation_status_label: gtk::Label,
+    reset_rotation_btn: gtk::Button,
     markup_separator: gtk::Separator,
     markup_btn: gtk::Button,
     markup_hint_revealer: gtk::Revealer,
@@ -339,6 +341,7 @@ pub(crate) struct App {
     indicator_timer: TimerSlot,
     toast_timer: TimerSlot,
     undo_timer: TimerSlot,
+    loading_timer: TimerSlot,
     svg_timer: TimerSlot,
     svg_renders: RefCell<ScanQueue<SvgRequest>>,
     markup_action: gio::SimpleAction,
@@ -597,6 +600,7 @@ impl App {
     }
 
     fn show_destination(self: &Rc<Self>, destination: Destination, arrival: Arrival) {
+        self.loading_timer.cancel();
         self.fs_refresh_timer.cancel();
         self.cancel_metadata_query(true);
         self.cancel_svg_renders();
@@ -613,18 +617,23 @@ impl App {
         } else {
             None
         };
+        let retaining_snapshot = snapshot.is_some();
         *self.media.borrow_mut() = MediaState::Loading {
             path: path.clone(),
             snapshot,
         };
         self.cache.pin(&path);
         let cached = self.cache.get(&path);
-        if cached.is_none() {
+        if cached.is_some() {
+            self.set_current_name(Some(&path));
+            self.update_pos_label();
+        } else {
+            // Clear any outgoing "Loading…" cue so the new destination gets
+            // its own grace period.
+            self.hide_status();
             self.update_control_mode();
-            self.show_status("Loading…");
+            self.schedule_loading_cue(path.clone(), generation, retaining_snapshot);
         }
-        self.set_current_name(Some(&path));
-        self.update_pos_label();
         // Stop any active video playback immediately so sound and frames
         // do not continue while loading or discovering sidecars.
         if was_video
@@ -651,6 +660,47 @@ impl App {
             Some((path, DecodeTarget::Selected(generation, arrival)))
         };
         self.schedule_decodes(idx, arrival, foreground);
+    }
+
+    /// Delay loading feedback so fast transitions neither flash "Loading…"
+    /// nor pair the next filename with the previous image's pixels.
+    fn schedule_loading_cue(
+        self: &Rc<Self>,
+        path: PathBuf,
+        generation: u64,
+        retaining_snapshot: bool,
+    ) {
+        reset_timer(
+            &self.loading_timer,
+            LOADING_DELAY,
+            clone!(
+                #[weak(rename_to = app)]
+                self,
+                move || {
+                    if app.shutting_down.get()
+                        || !app.navigation.borrow().is_current_generation(generation)
+                    {
+                        return;
+                    }
+                    let still_loading = matches!(
+                        &*app.media.borrow(),
+                        MediaState::Loading { path: current, .. } if current == &path
+                    );
+                    if !still_loading {
+                        return;
+                    }
+                    if !retaining_snapshot {
+                        app.view.clear();
+                        app.set_current_name(Some(&path));
+                        app.update_pos_label();
+                    }
+                    app.show_status("Loading…");
+                    if app.info_bar.is_active() {
+                        app.refresh_metadata_popover();
+                    }
+                }
+            ),
+        );
     }
 
     fn image_decode_failed(
@@ -800,7 +850,10 @@ impl App {
                 return;
             }
         };
+        self.loading_timer.cancel();
         self.hide_status();
+        self.set_current_name(Some(path));
+        self.update_pos_label();
         self.view.show_live_paintable(player.paintable());
         let result = match recovery {
             Some(recovery) => player.restore_playback(path, recovery),
@@ -816,6 +869,9 @@ impl App {
         self.update_playback_rate(player.playback_rate());
         *self.media.borrow_mut() = MediaState::Video(path.to_path_buf());
         self.update_control_mode();
+        if self.info_bar.is_active() {
+            self.refresh_metadata_popover();
+        }
         crate::applog!("play: {}", path.display());
         if player.is_playing() {
             self.start_idle_inhibition();
@@ -902,6 +958,7 @@ impl App {
         self.indicator_timer.cancel();
         self.toast_timer.cancel();
         self.undo_timer.cancel();
+        self.loading_timer.cancel();
         self.cancel_svg_renders();
         self.stop_transport_tick();
         self.operations.borrow_mut().clear();
@@ -1682,11 +1739,20 @@ impl App {
         let rotation = self.view.rotation();
         let marking = self.view.is_marking_up();
         let photo = matches!(*self.media.borrow(), MediaState::Image { .. });
-        let show = photo && !marking && rotation > 0;
+        let saving_rotation = self
+            .operations
+            .borrow()
+            .saving_rotation(&self.navigation.borrow());
+        let saving_current = saving_rotation.is_some();
+        let show = photo && !marking && (rotation > 0 || saving_current);
         let was_shown = self.rotation_revealer.reveals_child();
         if !show && self.focus_is_inside(&self.rotation_controls) {
             self.view.grab_focus();
         }
+        if saving_current && self.focus_is_inside(&self.reset_rotation_btn) {
+            self.view.grab_focus();
+        }
+        self.reset_rotation_btn.set_sensitive(!saving_current);
         self.rotation_revealer.set_reveal_child(show);
         if was_shown != show {
             self.fitted_for.set(None);
@@ -1695,12 +1761,17 @@ impl App {
         if !show {
             return;
         }
-        let degrees = u32::from(rotation) * 90;
-        let editable = self.save_block_reason().is_none();
-        let status = if editable {
-            format!("{degrees}° preview")
+        let status = if let Some(saved_rotation) = saving_rotation {
+            let degrees = u32::from(saved_rotation) * 90;
+            format!("{degrees}° · Saving…")
         } else {
-            format!("{degrees}° · View only")
+            let degrees = u32::from(rotation) * 90;
+            let editable = self.save_block_reason().is_none();
+            if editable {
+                format!("{degrees}° preview")
+            } else {
+                format!("{degrees}° · View only")
+            }
         };
         self.rotation_status_label.set_text(&status);
     }
@@ -1942,7 +2013,10 @@ impl App {
             ));
         }
 
+        self.loading_timer.cancel();
         self.hide_status();
+        self.set_current_name(Some(&path));
+        self.update_pos_label();
         *self.media.borrow_mut() = MediaState::Image {
             path,
             decoded: decoded.clone(),
@@ -1968,6 +2042,9 @@ impl App {
         };
         if let Decoded::Animated { .. } = &*decoded {
             self.spawn_animation(decoded, generation);
+        }
+        if self.info_bar.is_active() {
+            self.refresh_metadata_popover();
         }
         self.update_save_enabled();
         self.size_to_media(size);
@@ -2240,6 +2317,7 @@ impl App {
     /// flight knows it has been superseded.
     fn clear_media(&self) {
         self.opening.take();
+        self.loading_timer.cancel();
         self.cancel_metadata_query(true);
         self.cancel_svg_renders();
         self.fs_refresh_timer.cancel();
@@ -2279,6 +2357,8 @@ impl App {
         // context; Navigation retains its position only when this path is
         // the selected destination.
         *self.media.borrow_mut() = MediaState::Error(path.to_path_buf());
+        self.set_current_name(Some(path));
+        self.update_pos_label();
         self.show_status(&format!(
             "{}\n\n{message}",
             path.file_name()
@@ -2431,6 +2511,16 @@ impl App {
         }
     }
 
+    /// True while a non-refresh pending load is still inside its grace period
+    /// and the viewer keeps displaying the previous item's pixels and label.
+    fn deferring_pending_label(&self) -> bool {
+        self.loading_timer.is_active()
+            && matches!(
+                &*self.media.borrow(),
+                MediaState::Loading { snapshot: None, .. }
+            )
+    }
+
     /// Populate the filename popover with immediately known local details,
     /// then query file size and modification time asynchronously off the main loop.
     fn refresh_metadata_popover(self: &Rc<Self>) {
@@ -2440,6 +2530,10 @@ impl App {
         let generation = self.navigation.borrow().generation();
 
         clear_box_children(&self.metadata_box);
+        if self.deferring_pending_label() {
+            add_metadata_row(&self.metadata_box, "Status", "Loading next item…");
+            return;
+        }
         let Some(path) = self.current_path() else {
             add_metadata_row(&self.metadata_box, "Status", "No file open");
             return;
@@ -2681,7 +2775,9 @@ impl App {
                                 }
                                 RemovalOutcome::NotFound | RemovalOutcome::CurrentPreserved => {}
                             }
-                            app.update_pos_label();
+                            if !app.deferring_pending_label() {
+                                app.update_pos_label();
+                            }
                             let after_generation = app.navigation.borrow().generation();
                             app.operations.borrow_mut().observe_removal(
                                 token.set(),
@@ -2805,7 +2901,11 @@ impl App {
                             UndoEffect::Reconciled(Some(destination)) => {
                                 app.show_destination(destination, Arrival::Direct)
                             }
-                            UndoEffect::Reconciled(None) => app.update_pos_label(),
+                            UndoEffect::Reconciled(None) => {
+                                if !app.deferring_pending_label() {
+                                    app.update_pos_label();
+                                }
+                            }
                             UndoEffect::Detached => {}
                         }
                     }
@@ -2836,20 +2936,26 @@ impl App {
         if rotation == 0 {
             return;
         }
-        let Some(token) = self
-            .operations
-            .borrow_mut()
-            .start_save(&self.navigation.borrow(), &path)
+        let Some(token) =
+            self.operations
+                .borrow_mut()
+                .start_save(&self.navigation.borrow(), &path, rotation)
         else {
             return;
         };
         self.update_save_enabled();
+        self.show_chrome();
         glib::spawn_future_local(clone!(
             #[strong(rename_to = app)]
             self,
             async move {
                 let started = std::time::Instant::now();
                 let result = fileops::save_rotation(&path, &mime, rotation).await;
+                let was_holding_chrome = app
+                    .operations
+                    .borrow()
+                    .saving_rotation(&app.navigation.borrow())
+                    .is_some();
                 match result {
                     Ok(outcome) => {
                         let reload = app
@@ -2893,6 +2999,9 @@ impl App {
                 }
                 if !app.shutting_down.get() {
                     app.update_save_enabled();
+                    if was_holding_chrome && app.chrome_visible() {
+                        app.show_chrome();
+                    }
                 }
             }
         ));
@@ -2983,10 +3092,26 @@ impl App {
     /// SVG and animations stay view-only (FR-5.4).
     fn update_save_enabled(&self) {
         let (enabled, tooltip) = self.save_availability();
+        let saving_current = self
+            .operations
+            .borrow()
+            .saving_rotation(&self.navigation.borrow())
+            .is_some();
+        let show_button = (enabled || saving_current) && !self.view.is_marking_up();
+        self.save_btn.set_label(if saving_current {
+            "Saving…"
+        } else {
+            "Save rotation to file"
+        });
+        let tooltip = if saving_current {
+            "Saving rotation to file…"
+        } else {
+            tooltip.as_str()
+        };
         // `set_enabled` can emit into application code; never hold a
         // RefCell borrow across that framework boundary.
-        self.set_control_visible(&self.save_btn, enabled);
-        self.save_btn.set_tooltip_text(Some(&tooltip));
+        self.set_control_visible(&self.save_btn, show_button);
+        self.save_btn.set_tooltip_text(Some(tooltip));
         self.update_rotation_controls();
         self.sync_action_enabled();
     }
@@ -3108,6 +3233,11 @@ impl App {
         // or while it simply rests on them. Both paths restart the
         // fade-out when the pointer is done.
         if self.view.is_marking_up()
+            || self
+                .operations
+                .borrow()
+                .saving_rotation(&self.navigation.borrow())
+                .is_some()
             || self.chrome.iter().any(|w| self.focus_is_inside(w))
             || chrome_is_held(
                 self.scrubbing.get(),
@@ -3992,6 +4122,10 @@ fn format_seconds(s: u64) -> String {
 struct TimerSlot(Rc<RefCell<Option<glib::SourceId>>>);
 
 impl TimerSlot {
+    fn is_active(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+
     fn cancel(&self) {
         if let Some(id) = self.0.borrow_mut().take() {
             id.remove();
@@ -4585,7 +4719,7 @@ mod tests {
         navigation.select(0).unwrap();
         let saved = dir.join("a.jpg");
         let mut operations = OperationCoordinator::default();
-        let current_save = operations.start_save(&navigation, &saved).unwrap();
+        let current_save = operations.start_save(&navigation, &saved, 1).unwrap();
         assert_eq!(
             operations
                 .finish_save(&current_save, &navigation)
@@ -4593,7 +4727,7 @@ mod tests {
             Some(saved.clone())
         );
 
-        let save = operations.start_save(&navigation, &saved).unwrap();
+        let save = operations.start_save(&navigation, &saved, 1).unwrap();
         navigation.select(1).unwrap();
         let generation = navigation.generation();
         assert_eq!(operations.finish_save(&save, &navigation), None);
@@ -4601,7 +4735,7 @@ mod tests {
         assert_eq!(navigation.current_path(), Some(dir.join("b.jpg").as_path()));
 
         let second = dir.join("b.jpg");
-        let save = operations.start_save(&navigation, &second).unwrap();
+        let save = operations.start_save(&navigation, &second, 1).unwrap();
         navigation.install(Folder::scan(&dir, by_name()).unwrap());
         navigation.select(1).unwrap();
         assert_eq!(operations.finish_save(&save, &navigation), None);
@@ -4622,7 +4756,7 @@ mod tests {
             navigation.select(0).unwrap();
             let saved = dir.join("a.jpg");
             let mut operations = OperationCoordinator::default();
-            let save = operations.start_save(&navigation, &saved).unwrap();
+            let save = operations.start_save(&navigation, &saved, 1).unwrap();
             if monitor_first {
                 // Atomic replacement observed by the folder monitor refreshes A.
                 navigation.rename(
@@ -4686,12 +4820,12 @@ mod tests {
         navigation.select(0).unwrap();
         let mut operations = OperationCoordinator::default();
 
-        let save = operations.start_save(&navigation, &path).unwrap();
+        let save = operations.start_save(&navigation, &path, 1).unwrap();
         assert!(operations.start_trash(&navigation, &path).is_none());
         operations.cancel_save(&save);
 
         let trash = operations.start_trash(&navigation, &path).unwrap();
-        assert!(operations.start_save(&navigation, &path).is_none());
+        assert!(operations.start_save(&navigation, &path, 1).is_none());
         operations.cancel_trash(&trash);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -4731,7 +4865,11 @@ mod tests {
 
         navigation.select(1).unwrap();
         assert!(operations.start_trash(&navigation, &second_path).is_none());
-        assert!(operations.start_save(&navigation, &second_path).is_none());
+        assert!(
+            operations
+                .start_save(&navigation, &second_path, 1)
+                .is_none()
+        );
 
         operations.cancel_undo(&undo);
         assert!(operations.start_trash(&navigation, &second_path).is_some());

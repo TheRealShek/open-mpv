@@ -46,7 +46,10 @@ impl TrashToken {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SaveToken(Context);
+pub(super) struct SaveToken {
+    context: Context,
+    rotation: u8,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct UndoId(OperationId);
@@ -129,7 +132,10 @@ impl Coordinator {
         // action and keeps completion/Undo ordering straightforward.
         if !self.trash.is_empty()
             || self.undo_in_flight.is_some()
-            || self.save.as_ref().is_some_and(|token| token.0.path == path)
+            || self
+                .save
+                .as_ref()
+                .is_some_and(|token| token.context.path == path)
         {
             return None;
         }
@@ -288,7 +294,12 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn start_save(&mut self, navigation: &Navigation, path: &Path) -> Option<SaveToken> {
+    pub(super) fn start_save(
+        &mut self,
+        navigation: &Navigation,
+        path: &Path,
+        rotation: u8,
+    ) -> Option<SaveToken> {
         if self.save.is_some()
             || self.undo_in_flight.is_some()
             || self
@@ -298,13 +309,30 @@ impl Coordinator {
         {
             return None;
         }
-        let token = SaveToken(self.context(navigation, path)?);
+        let token = SaveToken {
+            context: self.context(navigation, path)?,
+            rotation,
+        };
         self.save = Some(token.clone());
         Some(token)
     }
 
     pub(super) fn is_saving(&self) -> bool {
         self.save.is_some()
+    }
+
+    /// Returns the captured quarter-turn rotation for the active save when the
+    /// current navigation destination points to the same set and path.
+    ///
+    /// Intentionally ignores `media_generation` so a monitor refresh or
+    /// reselecting the same file keeps showing saving feedback while the write
+    /// is in flight; `finish_save` still enforces the exact generation before
+    /// reloading the view.
+    pub(super) fn saving_rotation(&self, navigation: &Navigation) -> Option<u8> {
+        let save = self.save.as_ref()?;
+        let matches_current = save.context.matches_set(navigation)
+            && navigation.current_path() == Some(save.context.path.as_path());
+        matches_current.then_some(save.rotation)
     }
 
     /// Finish the matching save and return the exact destination that may be
@@ -320,7 +348,7 @@ impl Coordinator {
         }
         self.save = None;
         token
-            .0
+            .context
             .matches_media(navigation)
             .then(|| navigation.current_destination())
             .flatten()
