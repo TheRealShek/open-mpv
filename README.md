@@ -1,11 +1,9 @@
 # Kina
 
-Kina is a fast, simple photo and video viewer for GNOME. Open a file and browse
-the rest of its folder in one window. Move the pointer when you need controls.
-They stay out of the way while you look.
-
-Your files stay where they are. There's no library to manage, no import step,
-and no tracking or network access.
+Kina is a fast, simple photo and video viewer for Linux. Open a file, browse
+the rest of its folder in one window, and keep your files where they are: no
+imports, no library, no tracking, and no network access. Controls stay out of
+the way until you move the pointer or press `Tab`.
 
 <p align="center">
   <img
@@ -17,29 +15,40 @@ and no tracking or network access.
 
 ## What it does
 
-- Opens photos, animated images, SVGs, and videos in one shared folder list.
-- Lets you zoom, pan, rotate the view, and go fullscreen.
-- Plays videos with seek, speed, volume, audio track, and subtitle controls.
-- Moves files to trash with a short Undo that restores the exact version moved.
-- Saves rotations for supported image formats (lossless for JPEG) and stops if
-  the file changed on disk since you opened it. See
+- **One window for photos and videos:** opens stills, animated GIF/WebP/PNG,
+  SVGs, and videos in the same sorted folder list.
+- **Built to stay fast and light:** initializes GStreamer when you first open a
+  video, and keeps neighbor decoding inside a bounded memory cache
+  (`cache-budget-mb`).
+- **Full playback and view controls:** zoom, pan, rotate, fullscreen, video
+  seek, playback speed, volume, audio track and subtitle selection, and native
+  Wayland idle inhibition during playback where supported (with a GTK session
+  fallback).
+- **Safe file handling:** viewing and Quick Markup never touch source files.
+  Rotate Save writes atomically (lossless for JPEG), preserves owner,
+  permissions, access time, and `user.*` xattrs, and aborts if it detects a
+  source change before replacement. Trash Undo, when available, restores the
+  exact entry moved and won't overwrite a recreated file. See
   [CONTRIBUTING.md](CONTRIBUTING.md#safety-rules-and-limits) for the exact
   guarantees.
-- Gives you Quick Markup to draw boxes and arrows on a still image, then copy
-  the result to your clipboard without touching the original file.
-
-Viewing and Quick Markup never change source files. Files change only when you
-save a rotation, move them to trash, or undo a trash.
+- **Quick Markup:** draw boxes and arrows on a still image and copy the result
+  to your clipboard without modifying the original.
+- **Offline by design:** no library, no database, no private on-disk cache, no
+  background daemon, and no network access.
 
 ## Install
+
+Kina targets **Wayland** (X11 isn't supported). It doesn't require GNOME, and
+it isn't guaranteed across every Linux distro or compositor:
+
+- **Fedora 44 Workstation (GNOME on Wayland, x86-64):** officially supported
+  with a prebuilt RPM.
+- **Arch Linux and Omarchy (Hyprland on Wayland, x86-64):** experimental
+  [local Arch package](docs/DISTRIBUTION.md#arch-linux-and-omarchy).
 
 Kina used to be called `open-mpv`. Close the old app before upgrading. The old
 command and file associations still launch Kina, and existing
 [settings](docs/CONFIGURATION.md) load without moving anything.
-
-Official support covers **Fedora 44 Workstation, GNOME, Wayland, and x86-64**.
-For Arch Linux and Omarchy on Hyprland, there's an experimental
-[native Arch package](docs/DISTRIBUTION.md#arch-linux-and-omarchy).
 
 ### Fedora
 
@@ -65,8 +74,8 @@ file type, right-click a file in Files, choose **Open With**, and pick Kina.
 
 ## Open media
 
-Start Kina and choose **Open File** or **Open Folder**. You can also open a
-file from Files, drag one onto the window, or pass a path on the terminal:
+Start Kina and choose **Open File** or **Open Folder**, open a file from your
+file manager, drag one onto the window, or pass a path on the command line:
 
 ```sh
 kina ~/Pictures/photo.jpg
@@ -74,31 +83,27 @@ kina ~/Videos/video.mp4
 kina ~/Pictures
 ```
 
-Opening a file lets you browse every supported image and video in the same
-folder. Opening a folder starts with its first supported file. If another app
-edits the current image on disk, Kina reloads it automatically and clears any
-unsaved Quick Markup.
+Opening a file browses every supported image and video in the same folder.
+Opening a folder starts with its first supported file. If another app edits the
+current image on disk, Kina reloads it automatically and clears any unsaved
+Quick Markup.
 
-If a static photo is moved or deleted outside Kina, it stays visible on screen
-until you navigate or close the window, with Trash, Save, Undo, and handoff
-disabled.
+If a static photo is moved or deleted outside Kina, it stays visible until you
+navigate or close the window, with Trash, Save, Undo, and handoff disabled.
 
 ## Controls
 
-Move the pointer or press `Tab` / `Shift+Tab` to show the controls.
-Click the filename pill in the top-left corner to inspect local file details.
-Use the top-right three-dot button (`More`) or right-click the media for file
-commands, `Move to Trash`, and shortcuts, and press `?` to view every active
-shortcut. Side navigation arrows appear only when a folder has multiple files.
+Move the pointer or press `Tab` / `Shift+Tab` to show controls. Click the
+filename pill in the top-left corner for local file details, use the top-right
+`More` button (or right-click) for file actions and shortcuts, and press `?` to
+list every active shortcut. Side arrows appear only when a folder has multiple
+files.
 
-The bottom bar adapts to the current file: still images show the `Fit` / zoom
-menu, both rotations, and `Markup`; rotating reveals a preview or view-only
-status, `Reset`, and `Save rotation to file` for editable formats; videos keep
-playback, timeline, speed, volume, and `Tracks` controls up front.
-
-Hold the middle mouse button to drag the window at any zoom, or middle-click
-without dragging to switch between fit and actual size. Left-drag pans when the
-media overflows the window, and draws when Quick Markup is active.
+The bottom bar adapts to the current file: still images show zoom, rotation,
+and `Markup` controls (rotating reveals a preview or view-only status,
+`Reset`, and `Save rotation to file` for editable formats); videos show
+playback, timeline, speed, volume, and `Tracks`. Hold the middle mouse button
+to drag the window at any zoom, or middle-click to toggle fit and actual size.
 
 | Key or gesture | What it does |
 | --- | --- |
@@ -138,8 +143,8 @@ is installed. If videos won't play, you may need `gstreamer1-plugin-libav`
 (Fedora) or `gst-libav` (Arch) for software decoding.
 
 For decoder checks, log reading, and crash backtraces, see
-[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). When launched from Files,
-you can read logs with:
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). When launched from your
+file manager, you can read logs with:
 
 ```sh
 journalctl -b _COMM=kina

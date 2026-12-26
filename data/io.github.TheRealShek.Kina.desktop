@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Kina
-GenericName=Image Viewer
-Comment=Minimalist photo and video viewer
+GenericName=Image and Video Viewer
+Comment=Fast, distraction-free photo and video viewer
 Exec=@BINDIR@/kina %f
 Icon=io.github.TheRealShek.Kina
 Terminal=false
