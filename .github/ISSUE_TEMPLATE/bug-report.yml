@@ -53,9 +53,9 @@ body:
       description: Include what you know. Hardware details matter mainly for display or video problems.
       placeholder: |
         Kina version:
-        Installed from: release RPM, source, or another method
-        Fedora version:
-        GNOME version:
+        Installed from: release RPM, Arch package, source, or another method
+        Distro and version:
+        Desktop or compositor:
         Session: Wayland or another session
         Hardware details, if relevant:
     validations:

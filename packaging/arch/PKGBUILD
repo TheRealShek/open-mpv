@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154
 # Local native package for Arch/Omarchy. Fedora remains the reference platform.
 pkgname=kina
-pkgver=1.1.0
+pkgver=1.2.0
 provides=("open-mpv=$pkgver")
 conflicts=('open-mpv')
 replaces=('open-mpv')

@@ -146,7 +146,7 @@ rpmspec -P packaging/fedora/kina.spec >/dev/null
 Close any running Kina instance before testing a new build, because
 single-instance activation forwards requests to the existing process.
 Keyboard, pointer, clipboard, and visual behavior still need a manual check
-in a GNOME Wayland session.
+in a Wayland session (GNOME is the reference target).
 
 ### Extra Wayland stress and regression checks
 
