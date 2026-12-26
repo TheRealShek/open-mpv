@@ -1912,6 +1912,7 @@ impl App {
                 self.win.clipboard().set_texture(&texture);
                 self.view.cancel_markup();
                 self.update_control_mode();
+                self.update_save_enabled();
                 self.update_cursor();
                 crate::applog!(
                     "markup: copied {}x{} in {:.1} ms",
