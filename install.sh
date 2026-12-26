@@ -81,6 +81,7 @@ INSTALL_DATA_DIR="${PREFIX%/}/share"
 BIN_DIR="${DESTDIR}${INSTALL_BIN_DIR}"
 APP_DIR="${DESTDIR}${INSTALL_DATA_DIR}/applications"
 ICON_DIR="${DESTDIR}${INSTALL_DATA_DIR}/icons/hicolor/scalable/apps"
+HICOLOR_DIR="${DESTDIR}${INSTALL_DATA_DIR}/icons/hicolor"
 METAINFO_DIR="${DESTDIR}${INSTALL_DATA_DIR}/metainfo"
 LICENSE_DIR="${DESTDIR}${INSTALL_DATA_DIR}/licenses/kina"
 
@@ -101,6 +102,12 @@ fi
 mkdir -p "${BIN_DIR}" "${APP_DIR}" "${ICON_DIR}" "${METAINFO_DIR}" "${LICENSE_DIR}"
 install -m 755 "${SRC_DIR}/target/release/kina" "${BIN_DIR}/kina"
 install -m 644 "${SRC_DIR}/data/${APP_ID}.svg" "${ICON_DIR}/${APP_ID}.svg"
+for icon_size in 16 24 32 48 64 128 256 512; do
+    icon_src="${SRC_DIR}/data/hicolor/${icon_size}x${icon_size}/apps/${APP_ID}.png"
+    icon_dst="${HICOLOR_DIR}/${icon_size}x${icon_size}/apps"
+    mkdir -p "${icon_dst}"
+    install -m 644 "${icon_src}" "${icon_dst}/${APP_ID}.png"
+done
 install -m 644 "${SRC_DIR}/data/${APP_ID}.metainfo.xml" \
     "${METAINFO_DIR}/${APP_ID}.metainfo.xml"
 install -m 644 "${SRC_DIR}/LICENSE" "${LICENSE_DIR}/LICENSE"

@@ -22,6 +22,14 @@ check_source_ownership() {
         "$2/applications/io.github.TheRealShek.Kina.desktop" \
         "$2/applications/dev.thakur.OpenMpv.desktop" \
         "$2/icons/hicolor/scalable/apps/io.github.TheRealShek.Kina.svg" \
+        "$2/icons/hicolor/16x16/apps/io.github.TheRealShek.Kina.png" \
+        "$2/icons/hicolor/24x24/apps/io.github.TheRealShek.Kina.png" \
+        "$2/icons/hicolor/32x32/apps/io.github.TheRealShek.Kina.png" \
+        "$2/icons/hicolor/48x48/apps/io.github.TheRealShek.Kina.png" \
+        "$2/icons/hicolor/64x64/apps/io.github.TheRealShek.Kina.png" \
+        "$2/icons/hicolor/128x128/apps/io.github.TheRealShek.Kina.png" \
+        "$2/icons/hicolor/256x256/apps/io.github.TheRealShek.Kina.png" \
+        "$2/icons/hicolor/512x512/apps/io.github.TheRealShek.Kina.png" \
         "$2/icons/hicolor/scalable/apps/dev.thakur.OpenMpv.svg" \
         "$2/metainfo/io.github.TheRealShek.Kina.metainfo.xml" \
         "$2/licenses/kina/LICENSE" \

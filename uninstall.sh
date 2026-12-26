@@ -44,6 +44,7 @@ esac
 DATA_DIR="${PREFIX%/}/share"
 APP_DIR="${DATA_DIR}/applications"
 ICON_DIR="${DATA_DIR}/icons/hicolor/scalable/apps"
+HICOLOR_DIR="${DATA_DIR}/icons/hicolor"
 
 # shellcheck source=packaging/source-ownership.sh
 . "${SRC_DIR}/packaging/source-ownership.sh"
@@ -58,6 +59,14 @@ rm -f "${PREFIX%/}/bin/open-mpv" \
     "${APP_DIR}/${LEGACY_APP_ID}.desktop" \
     "${ICON_DIR}/${APP_ID}.svg" \
     "${ICON_DIR}/${LEGACY_APP_ID}.svg" \
+    "${HICOLOR_DIR}/16x16/apps/${APP_ID}.png" \
+    "${HICOLOR_DIR}/24x24/apps/${APP_ID}.png" \
+    "${HICOLOR_DIR}/32x32/apps/${APP_ID}.png" \
+    "${HICOLOR_DIR}/48x48/apps/${APP_ID}.png" \
+    "${HICOLOR_DIR}/64x64/apps/${APP_ID}.png" \
+    "${HICOLOR_DIR}/128x128/apps/${APP_ID}.png" \
+    "${HICOLOR_DIR}/256x256/apps/${APP_ID}.png" \
+    "${HICOLOR_DIR}/512x512/apps/${APP_ID}.png" \
     "${DATA_DIR}/metainfo/${APP_ID}.metainfo.xml" \
     "${DATA_DIR}/licenses/kina/LICENSE" \
     "${DATA_DIR}/licenses/kina/LICENSE.lucide"
