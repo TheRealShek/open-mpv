@@ -17,17 +17,18 @@ the way until you move the pointer or press `Tab`.
 
 - **One window for photos and videos:** opens stills, animated GIF/WebP/PNG,
   SVGs, and videos in the same sorted folder list.
-- **Built to stay fast and light:** GStreamer stays unloaded until you open a
-  video, neighbor decoding uses a bounded memory cache (`cache-budget-mb`),
-  and controls stay out of the way until you move the pointer or press `Tab`.
+- **Built to stay fast and light:** initializes GStreamer when you first open a
+  video, and keeps neighbor decoding inside a bounded memory cache
+  (`cache-budget-mb`).
 - **Full playback and view controls:** zoom, pan, rotate, fullscreen, video
   seek, playback speed, volume, audio track and subtitle selection, and native
-  Wayland idle inhibition so your screen doesn't dim mid-video.
+  Wayland idle inhibition during playback where supported (with a GTK session
+  fallback).
 - **Safe file handling:** viewing and Quick Markup never touch source files.
   Rotate Save writes atomically (lossless for JPEG), preserves owner,
-  permissions, access time, and `user.*` xattrs, and aborts if the file changed
-  on disk. Trash Undo restores the exact entry moved and won't overwrite a
-  recreated file. See
+  permissions, access time, and `user.*` xattrs, and aborts if it detects a
+  source change before replacement. Trash Undo, when available, restores the
+  exact entry moved and won't overwrite a recreated file. See
   [CONTRIBUTING.md](CONTRIBUTING.md#safety-rules-and-limits) for the exact
   guarantees.
 - **Quick Markup:** draw boxes and arrows on a still image and copy the result
