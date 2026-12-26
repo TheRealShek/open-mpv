@@ -1186,10 +1186,39 @@ fn rotation_save_feedback_tracks_captured_angle_and_holds_chrome_and_focus() {
         assert_eq!(app.rotation_status_label.text(), "90° · Saving…");
         assert!(app.save_btn.get_visible());
 
-        // Cancelling (error recovery) restores retryable controls.
+        // Entering Quick Markup while saving keeps saving feedback visible in
+        // the markup hint without hiding markup tools.
+        app.dispatch_action(Action::Markup);
+        assert!(app.view.is_marking_up());
+        assert_eq!(
+            app.controls_stack.visible_child_name().as_deref(),
+            Some("markup")
+        );
+        assert!(app.markup_hint_revealer.reveals_child());
+        assert_eq!(
+            app.markup_hint.text(),
+            "Saving 90° rotation… · Markup copies to clipboard"
+        );
+        app.dispatch_action(Action::Escape);
+        assert!(!app.view.is_marking_up());
+        assert!(app.rotation_revealer.reveals_child());
+        assert_eq!(app.rotation_status_label.text(), "90° · Saving…");
+        assert!(app.save_btn.get_visible());
+        assert_eq!(app.save_btn.label().as_deref(), Some("Saving…"));
+
+        // Cancelling (error recovery) while Quick Markup is open resets its
+        // hint immediately; exiting restores retryable normal controls.
+        app.dispatch_action(Action::Markup);
+        assert!(app.view.is_marking_up());
         app.dispatch_action(Action::RotateClockwise);
         app.operations.borrow_mut().cancel_save(&save);
         app.update_save_enabled();
+        assert_eq!(
+            app.markup_hint.text(),
+            "Copies to clipboard · Original unchanged"
+        );
+        app.dispatch_action(Action::Escape);
+        assert!(!app.view.is_marking_up());
         assert!(app.save_btn.get_visible());
         assert_eq!(
             app.save_btn.label().as_deref(),

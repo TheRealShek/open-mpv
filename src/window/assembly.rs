@@ -78,6 +78,7 @@ impl App {
         control_bar.set_margin_end(12);
 
         let markup_hint = gtk::Label::new(Some("Copies to clipboard · Original unchanged"));
+        markup_hint.set_accessible_role(gtk::AccessibleRole::Status);
         markup_hint.add_css_class("osd-surface");
         markup_hint.add_css_class("markup-hint");
         markup_hint.set_halign(gtk::Align::Center);
@@ -285,6 +286,7 @@ impl App {
             markup_separator: photo.markup_separator,
             markup_btn: photo.markup_btn,
             markup_hint_revealer,
+            markup_hint,
             markup_controls,
             markup_controls_separator,
             markup_box_btn,

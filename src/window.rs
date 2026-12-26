@@ -256,6 +256,7 @@ pub(crate) struct App {
     markup_separator: gtk::Separator,
     markup_btn: gtk::Button,
     markup_hint_revealer: gtk::Revealer,
+    markup_hint: gtk::Label,
     markup_controls: gtk::Box,
     markup_controls_separator: gtk::Separator,
     markup_box_btn: gtk::ToggleButton,
@@ -1759,8 +1760,10 @@ impl App {
             self.fit_seek_bar();
         }
         if !show {
+            self.update_markup_hint();
             return;
         }
+        self.update_markup_hint();
         let status = if let Some(saved_rotation) = saving_rotation {
             let degrees = u32::from(saved_rotation) * 90;
             format!("{degrees}° · Saving…")
@@ -1774,6 +1777,22 @@ impl App {
             }
         };
         self.rotation_status_label.set_text(&status);
+    }
+
+    /// Keep saving feedback visible in Quick Markup without hiding its tools
+    /// or falsely claiming the original file is unchanged mid-write.
+    fn update_markup_hint(&self) {
+        let saving_rotation = self
+            .operations
+            .borrow()
+            .saving_rotation(&self.navigation.borrow());
+        let text = if let Some(saved_rotation) = saving_rotation {
+            let degrees = u32::from(saved_rotation) * 90;
+            format!("Saving {degrees}° rotation… · Markup copies to clipboard")
+        } else {
+            "Copies to clipboard · Original unchanged".to_string()
+        };
+        self.markup_hint.set_text(&text);
     }
 
     /// Only controls relevant to the current medium occupy the bottom
@@ -1855,6 +1874,7 @@ impl App {
     fn toggle_markup(self: &Rc<Self>) {
         if self.view.cancel_markup() {
             self.update_control_mode();
+            self.update_save_enabled();
             self.show_chrome();
             self.update_cursor();
             return;
@@ -3626,6 +3646,7 @@ impl App {
             Command::CancelMarkup => {
                 self.view.cancel_markup();
                 self.update_control_mode();
+                self.update_save_enabled();
                 self.show_chrome();
                 self.update_cursor();
             }
