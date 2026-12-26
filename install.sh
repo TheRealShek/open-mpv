@@ -106,7 +106,7 @@ for icon_size in 16 24 32 48 64 128 256 512; do
     icon_src="${SRC_DIR}/data/hicolor/${icon_size}x${icon_size}/apps/${APP_ID}.png"
     icon_dst="${HICOLOR_DIR}/${icon_size}x${icon_size}/apps"
     mkdir -p "${icon_dst}"
-    install -m 644 "${icon_src}" "${icon_dst}/${APP_ID}.png"
+    install -T -m 644 "${icon_src}" "${icon_dst}/${APP_ID}.png"
 done
 install -m 644 "${SRC_DIR}/data/${APP_ID}.metainfo.xml" \
     "${METAINFO_DIR}/${APP_ID}.metainfo.xml"

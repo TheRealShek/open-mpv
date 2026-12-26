@@ -161,6 +161,21 @@ if [ "$1" = -qa ]; then exit "${RPM_BROKEN:-0}"; fi
                 self.invoke('uninstall.sh', success=False)
                 self.assertEqual(binary.read_text(), 'existing build')
 
+    def test_directory_icon_destination_stops_install_and_uninstall(self):
+        self.invoke('install.sh', '--no-build')
+        binary = self.prefix / 'bin/kina'
+        binary.write_text('existing build')
+        icon = self.prefix / f'share/icons/hicolor/512x512/apps/{APP}.png'
+        icon.unlink()
+        icon.mkdir()
+        result = self.invoke('install.sh', '--no-build', success=False)
+        self.assertIn('directory', result.stderr)
+        self.assertFalse(any(icon.iterdir()))
+        result = self.invoke('uninstall.sh', success=False)
+        self.assertIn('directory', result.stderr)
+        self.assertEqual(binary.read_text(), 'existing build')
+        self.assertTrue((self.prefix / f'share/applications/{APP}.desktop').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

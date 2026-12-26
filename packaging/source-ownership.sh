@@ -50,4 +50,11 @@ check_source_ownership() {
             fi
         done
     done
+    for icon_size in 16 24 32 48 64 128 256 512; do
+        icon_path="$2/icons/hicolor/${icon_size}x${icon_size}/apps/io.github.TheRealShek.Kina.png"
+        if [ -d "$icon_path" ]; then
+            echo "Refusing to change icon destination that is a directory: $icon_path" >&2
+            exit 1
+        fi
+    done
 }
