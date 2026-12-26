@@ -620,7 +620,7 @@ fn folder_cleanup_rejects_late_decodes_and_preserves_operations() {
     let save = app
         .operations
         .borrow_mut()
-        .start_save(&app.navigation.borrow(), &path)
+        .start_save(&app.navigation.borrow(), &path, 1)
         .unwrap();
     app.install_folder(Folder::scan(new.path(), app.cfg.sort).unwrap());
     assert!(
@@ -935,7 +935,10 @@ fn delayed_navigation_never_trashes_the_loading_destination() {
             app.dispatch_action(Action::Trash);
             app.trash_current();
             assert!(a.exists() && b.exists());
-            assert!(app.status_area.get_visible());
+            assert!(
+                !app.status_area.get_visible(),
+                "loading cue must wait ~200 ms before appearing"
+            );
             app.show_index(0, Arrival::Direct);
         }
         app.shutdown();
@@ -963,7 +966,7 @@ fn cross_folder_rename_and_late_save_keep_snapshot_until_navigation() {
         let save = app
             .operations
             .borrow_mut()
-            .start_save(&app.navigation.borrow(), &path)
+            .start_save(&app.navigation.borrow(), &path, 1)
             .unwrap();
         let set = app.navigation.borrow().set_id().unwrap();
         std::fs::rename(&path, &moved).unwrap();
@@ -984,6 +987,304 @@ fn cross_folder_rename_and_late_save_keep_snapshot_until_navigation() {
         );
         app.dispatch_action(Action::Last);
         assert!(matches!(*app.media.borrow(), MediaState::Empty));
+        app.shutdown();
+    });
+    app.win.destroy();
+}
+
+#[test]
+#[ignore = "requires an isolated Wayland session; run separately"]
+fn delayed_loading_keeps_filename_consistent_and_cancels_stale_timers() {
+    let app = edit_test_app();
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.png");
+    let b = dir.path().join("b.png");
+    let c = dir.path().join("c.png");
+    write_test_image(&a, 3);
+    write_test_image(&b, 10);
+    write_test_image(&c, 15);
+    app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
+    app.show_index(0, Arrival::Direct);
+    glib::MainContext::default().block_on(async {
+        wait_for_image(&app, &a, 3).await;
+        assert_eq!(app.name_label.text(), "a.png");
+
+        // Slow uncached transition A -> B: before LOADING_DELAY, keep A's
+        // pixels and filename paired with no loading flash.
+        app.cache.invalidate(&b);
+        app.cache.invalidate(&c);
+        let gate = gio::Cancellable::new();
+        loader::SLOW_TEST.with(|slot| *slot.borrow_mut() = Some((Vec::new(), gate.clone())));
+        app.show_index(1, Arrival::Direct);
+        assert!(app.loading_timer.is_active());
+        assert!(!app.status_area.get_visible());
+        assert_eq!(app.name_label.text(), "a.png");
+        assert_eq!(app.pos_label.text(), position_text(0, 3));
+        assert_eq!(app.view.texture_size(), Some((3, 1)));
+
+        // Metadata opened during the grace period must not show B under A's pill,
+        // and updates when the 200 ms loading cue takes over.
+        app.info_bar.set_active(true);
+        let popover_text = || {
+            app.metadata_box
+                .first_child()
+                .and_then(|row| row.last_child())
+                .and_downcast::<gtk::Label>()
+                .map(|label| label.text().to_string())
+        };
+        assert_eq!(popover_text().as_deref(), Some("Loading next item…"));
+
+        // After LOADING_DELAY, clear A's pixels before switching name to B.
+        glib::timeout_future(LOADING_DELAY + Duration::from_millis(60)).await;
+        assert!(!app.loading_timer.is_active());
+        assert!(app.status_area.get_visible());
+        assert_eq!(app.status.text(), "Loading…");
+        assert_eq!(app.view.texture_size(), None);
+        assert_eq!(app.name_label.text(), "b.png");
+        assert_eq!(app.pos_label.text(), position_text(1, 3));
+        assert_eq!(app.status.accessible_role(), gtk::AccessibleRole::Status);
+        let loaded_title = app
+            .metadata_box
+            .first_child()
+            .and_downcast::<gtk::Label>()
+            .map(|label| label.text().to_string());
+        assert_eq!(loaded_title.as_deref(), Some("b.png"));
+
+        // Rapid navigation B -> uncached C clears B's visible cue so C gets its own grace period.
+        app.show_index(2, Arrival::Direct);
+        assert!(app.loading_timer.is_active());
+        assert!(!app.status_area.get_visible());
+
+        // Rapid navigation C -> cached C cancels loading and shows C immediately.
+        app.cache
+            .put_foreground(c.clone(), test_image(15), "image/png".into());
+        app.show_index(2, Arrival::Direct);
+        assert!(!app.loading_timer.is_active());
+        assert!(!app.status_area.get_visible());
+        assert_eq!(app.name_label.text(), "c.png");
+        assert_eq!(app.pos_label.text(), position_text(2, 3));
+        assert_eq!(app.view.texture_size(), Some((15, 1)));
+        assert!(!app.info_bar.is_active());
+        app.info_bar.set_active(true);
+        let arrived_title = app
+            .metadata_box
+            .first_child()
+            .and_downcast::<gtk::Label>()
+            .map(|label| label.text().to_string());
+        assert_eq!(arrived_title.as_deref(), Some("c.png"));
+
+        // Renaming slow uncached B -> D during the grace period must keep C's
+        // filename and position over C's pixels and re-arm the loading timer
+        // with the post-invalidation generation.
+        app.monitor.borrow_mut().take().unwrap().cancel();
+        let set = app.navigation.borrow().set_id().unwrap();
+        let d = dir.path().join("d.png");
+        let snapshot_gate = gio::Cancellable::new();
+        monitor::SNAPSHOT_TEST_GATE.with(|slot| *slot.borrow_mut() = Some(snapshot_gate.clone()));
+        app.show_index(1, Arrival::Direct);
+        assert!(app.loading_timer.is_active());
+        assert_eq!(app.name_label.text(), "c.png");
+        std::fs::rename(&b, &d).unwrap();
+        app.on_fs_event(
+            set,
+            &gio::File::for_path(&b),
+            Some(&gio::File::for_path(&d)),
+            gio::FileMonitorEvent::Renamed,
+        );
+        assert!(app.loading_timer.is_active());
+        assert_eq!(app.name_label.text(), "c.png");
+        assert_eq!(app.pos_label.text(), position_text(2, 3));
+        assert_eq!(app.view.texture_size(), Some((15, 1)));
+
+        // After the grace period, D's loading cue must actually fire even
+        // while rename metadata validation is still blocked.
+        glib::timeout_future(LOADING_DELAY + Duration::from_millis(60)).await;
+        assert!(!app.loading_timer.is_active());
+        assert!(app.status_area.get_visible());
+        assert_eq!(app.status.text(), "Loading…");
+        assert_eq!(app.view.texture_size(), None);
+        assert_eq!(app.name_label.text(), "d.png");
+        assert_eq!(app.pos_label.text(), position_text(2, 3));
+
+        monitor::SNAPSHOT_TEST_GATE.with(|slot| slot.borrow_mut().take());
+        snapshot_gate.cancel();
+
+        // Shutdown cancels a pending loading timer.
+        app.cache.invalidate(&c);
+        app.show_index(1, Arrival::Direct);
+        assert!(app.loading_timer.is_active());
+        app.shutdown();
+        assert!(!app.loading_timer.is_active());
+        loader::SLOW_TEST.with(|slot| slot.borrow_mut().take());
+        gate.cancel();
+        glib::timeout_future(Duration::from_millis(100)).await;
+    });
+    app.win.destroy();
+}
+
+async fn wait_for_editable_mimes(app: &App) {
+    let start = std::time::Instant::now();
+    while app
+        .editable_mimes
+        .borrow()
+        .as_ref()
+        .is_none_or(BTreeSet::is_empty)
+    {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        glib::timeout_future(Duration::from_millis(10)).await;
+    }
+}
+
+#[test]
+#[ignore = "requires an isolated Wayland session; run separately"]
+fn rotation_save_feedback_tracks_captured_angle_and_holds_chrome_and_focus() {
+    let app = edit_test_app();
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.png");
+    write_test_image(&a, 3);
+    app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
+    app.show_index(0, Arrival::Direct);
+    glib::MainContext::default().block_on(async {
+        wait_for_image(&app, &a, 3).await;
+        wait_for_editable_mimes(&app).await;
+        assert_eq!(
+            app.rotation_status_label.accessible_role(),
+            gtk::AccessibleRole::Status
+        );
+
+        app.dispatch_action(Action::RotateClockwise);
+        app.update_save_enabled();
+        assert!(app.save_btn.grab_focus());
+        let save = app
+            .operations
+            .borrow_mut()
+            .start_save(&app.navigation.borrow(), &a, 1)
+            .unwrap();
+        app.update_save_enabled();
+        app.show_chrome();
+        assert!(app.save_btn.get_visible());
+        assert_eq!(app.save_btn.label().as_deref(), Some("Saving…"));
+        assert_eq!(
+            app.save_btn.tooltip_text().as_deref(),
+            Some("Saving rotation to file…")
+        );
+        assert!(!app.save_action.is_enabled());
+        assert!(!app.reset_rotation_btn.is_sensitive());
+        assert_eq!(app.rotation_status_label.text(), "90° · Saving…");
+        assert!(app.rotation_revealer.reveals_child());
+        assert!(app.focus_is_inside(&app.view));
+        app.hide_chrome();
+        assert!(app.chrome_visible(), "chrome stays visible while saving");
+
+        // Rotating again or resetting while saving keeps the captured 90° cue.
+        app.dispatch_action(Action::RotateClockwise);
+        app.update_save_enabled();
+        assert_eq!(app.rotation_status_label.text(), "90° · Saving…");
+        app.view.reset_rotation();
+        app.update_save_enabled();
+        assert!(app.rotation_revealer.reveals_child());
+        assert_eq!(app.rotation_status_label.text(), "90° · Saving…");
+        assert!(app.save_btn.get_visible());
+
+        // Entering Quick Markup while saving keeps saving feedback visible in
+        // the markup hint without hiding markup tools.
+        app.dispatch_action(Action::Markup);
+        assert!(app.view.is_marking_up());
+        assert_eq!(
+            app.controls_stack.visible_child_name().as_deref(),
+            Some("markup")
+        );
+        assert!(app.markup_hint_revealer.reveals_child());
+        assert_eq!(
+            app.markup_hint.text(),
+            "Saving 90° rotation… · Markup copies to clipboard"
+        );
+        app.dispatch_action(Action::Escape);
+        assert!(!app.view.is_marking_up());
+        assert!(app.rotation_revealer.reveals_child());
+        assert_eq!(app.rotation_status_label.text(), "90° · Saving…");
+        assert!(app.save_btn.get_visible());
+        assert_eq!(app.save_btn.label().as_deref(), Some("Saving…"));
+
+        // Cancelling (error recovery) while Quick Markup is open resets its
+        // hint immediately; exiting restores retryable normal controls.
+        app.dispatch_action(Action::Markup);
+        assert!(app.view.is_marking_up());
+        app.dispatch_action(Action::RotateClockwise);
+        app.operations.borrow_mut().cancel_save(&save);
+        app.update_save_enabled();
+        assert_eq!(
+            app.markup_hint.text(),
+            "Copies to clipboard · Original unchanged"
+        );
+        app.dispatch_action(Action::Escape);
+        assert!(!app.view.is_marking_up());
+        assert!(app.save_btn.get_visible());
+        assert_eq!(
+            app.save_btn.label().as_deref(),
+            Some("Save rotation to file")
+        );
+        assert!(app.save_action.is_enabled());
+        assert!(app.reset_rotation_btn.is_sensitive());
+        assert_eq!(app.rotation_status_label.text(), "90° preview");
+        app.shutdown();
+    });
+    app.win.destroy();
+}
+
+#[test]
+#[ignore = "requires an isolated Wayland session; run separately"]
+fn rotation_save_feedback_scopes_to_path_across_navigation_and_refresh() {
+    let app = edit_test_app();
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.png");
+    let b = dir.path().join("b.png");
+    write_test_image(&a, 3);
+    write_test_image(&b, 10);
+    app.install_folder(Folder::scan(dir.path(), app.cfg.sort).unwrap());
+    app.show_index(0, Arrival::Direct);
+    glib::MainContext::default().block_on(async {
+        wait_for_image(&app, &a, 3).await;
+        wait_for_editable_mimes(&app).await;
+        app.dispatch_action(Action::RotateClockwise);
+        let save = app
+            .operations
+            .borrow_mut()
+            .start_save(&app.navigation.borrow(), &a, 1)
+            .unwrap();
+        app.update_save_enabled();
+
+        // Navigating to B while A saves hides A's saving state on B and lets B fade.
+        app.show_index(1, Arrival::Direct);
+        wait_for_image(&app, &b, 10).await;
+        app.dispatch_action(Action::RotateClockwise);
+        app.update_save_enabled();
+        assert!(!app.save_btn.get_visible());
+        assert_eq!(
+            app.save_btn.label().as_deref(),
+            Some("Save rotation to file")
+        );
+        assert_eq!(app.rotation_status_label.text(), "90° preview");
+        assert!(app.reset_rotation_btn.is_sensitive());
+
+        // Returning to A while A's save is still in flight keeps showing saving feedback,
+        // even though the navigation generation changed.
+        app.show_index(0, Arrival::Direct);
+        wait_for_image(&app, &a, 3).await;
+        app.update_save_enabled();
+        assert!(app.save_btn.get_visible());
+        assert_eq!(app.save_btn.label().as_deref(), Some("Saving…"));
+        assert_eq!(app.rotation_status_label.text(), "90° · Saving…");
+        assert!(
+            app.operations
+                .borrow_mut()
+                .finish_save(&save, &app.navigation.borrow())
+                .is_none(),
+            "exact generation is still required before reloading"
+        );
+        app.update_save_enabled();
+        assert!(!app.save_btn.get_visible());
+        assert!(!app.rotation_revealer.reveals_child());
         app.shutdown();
     });
     app.win.destroy();

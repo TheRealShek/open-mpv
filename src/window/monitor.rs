@@ -404,6 +404,7 @@ impl App {
             match presentation {
                 FsPresentation::Show(destination) => {
                     if pending_target.as_deref() == Some(destination.path.as_path()) {
+                        self.loading_timer.cancel();
                         self.fs_refresh_timer.cancel();
                         self.stop_animation();
                         self.cancel_svg_renders();
@@ -411,7 +412,8 @@ impl App {
                         // A known rename carries the visible static pixels to
                         // its new logical source while validation is pending.
                         let snapshot = self.media.borrow().static_snapshot(&path);
-                        if snapshot.is_some() {
+                        let retaining_snapshot = snapshot.is_some();
+                        if retaining_snapshot {
                             *self.media.borrow_mut() = MediaState::Loading {
                                 path: destination.path.clone(),
                                 snapshot,
@@ -424,7 +426,19 @@ impl App {
                             };
                             self.update_control_mode();
                         }
-                        self.set_current_name(Some(&destination.path));
+                        if retaining_snapshot {
+                            self.set_current_name(Some(&destination.path));
+                        } else {
+                            self.cancel_metadata_query(true);
+                            // `invalidate_image` may have bumped the navigation
+                            // generation above; read the current one for the timer.
+                            let current_generation = self.navigation.borrow().generation();
+                            self.schedule_loading_cue(
+                                destination.path.clone(),
+                                current_generation,
+                                false,
+                            );
+                        }
                     } else {
                         self.show_destination(destination, Arrival::Refresh);
                     }
@@ -433,7 +447,9 @@ impl App {
                 FsPresentation::Unchanged => {}
             }
         }
-        self.update_pos_label();
+        if !self.deferring_pending_label() {
+            self.update_pos_label();
+        }
         if removal {
             let after_generation = self.navigation.borrow().generation();
             self.operations.borrow_mut().observe_removal(
