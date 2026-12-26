@@ -1788,3 +1788,139 @@ fn accessible_controls_follow_focus_modes_and_configured_help() {
     app.shutdown();
     app.win.destroy();
 }
+
+#[test]
+#[ignore = "requires an isolated Wayland session; run separately"]
+fn trash_undo_outlives_toast_and_guards_stale_timers_and_markup() {
+    let app = edit_test_app();
+    let dir = tempfile::tempdir_in(glib::user_cache_dir()).unwrap();
+    let first = dir.path().join("first.png");
+    let second = dir.path().join("second.png");
+    write_test_image(&first, 1);
+    write_test_image(&second, 1);
+
+    app.open_path(&first);
+    glib::MainContext::default().block_on(async {
+        wait_for_image(&app, &first, 1).await;
+
+        let first_id = {
+            let navigation = app.navigation.borrow();
+            let mut operations = app.operations.borrow_mut();
+            let trash = operations.start_trash(&navigation, &first).unwrap();
+            let UndoDisposition::Offered(id) = operations.finish_test_trash(trash) else {
+                panic!("first Trash must offer Undo");
+            };
+            id
+        };
+        app.show_undo_toast("Moved to trash", first_id);
+        assert!(app.toast_revealer.reveals_child());
+        assert!(app.undo_action.is_enabled());
+
+        // Wait for the real 5 s toast timer to fire and confirm Undo stays alive.
+        let start = std::time::Instant::now();
+        while app.toast_revealer.reveals_child() {
+            assert!(
+                start.elapsed() < Duration::from_secs(7),
+                "toast did not dismiss naturally"
+            );
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        glib::timeout_future(Duration::from_millis(250)).await;
+        assert_eq!(app.toast_undo_id.get(), None);
+        assert!(app.operations.borrow().has_undo());
+        assert!(app.undo_action.is_enabled());
+
+        // Replacing the offer and firing the stale timer must preserve the newer offer.
+        let second_id = {
+            let navigation = app.navigation.borrow();
+            let mut operations = app.operations.borrow_mut();
+            let trash = operations.start_trash(&navigation, &first).unwrap();
+            let UndoDisposition::Offered(id) = operations.finish_test_trash(trash) else {
+                panic!("second Trash must offer Undo");
+            };
+            id
+        };
+        app.show_undo_toast("Moved to trash", second_id);
+        app.expire_undo(first_id);
+        assert!(app.toast_revealer.reveals_child());
+        assert_eq!(app.toast_undo_id.get(), Some(second_id));
+        assert!(app.operations.borrow().has_undo());
+        assert!(app.undo_action.is_enabled());
+
+        // Hide the toast, then verify Quick Markup isolates Undo until exit.
+        app.hide_toast();
+        assert!(!app.toast_revealer.reveals_child());
+        app.dispatch_action(Action::Markup);
+        assert!(app.view.is_marking_up());
+        assert!(!app.undo_action.is_enabled());
+
+        app.dispatch_action(Action::Escape);
+        assert!(!app.view.is_marking_up());
+        assert!(app.operations.borrow().has_undo());
+        assert!(app.undo_action.is_enabled());
+
+        // Firing the current offer's 60 s expiration clears availability.
+        app.expire_undo(second_id);
+        assert!(!app.operations.borrow().has_undo());
+        assert!(!app.undo_action.is_enabled());
+
+        app.shutdown();
+    });
+    app.win.destroy();
+}
+
+#[test]
+#[ignore = "requires GNOME/Wayland, a user trash, and ImageMagick; run separately"]
+fn trash_undo_after_toast_dismissal_preserves_recreated_file() {
+    let app = edit_test_app();
+    let dir = tempfile::tempdir_in(glib::user_cache_dir()).unwrap();
+    let path = dir.path().join("conflict.png");
+    write_test_image(&path, 1);
+
+    app.open_path(&path);
+    glib::MainContext::default().block_on(async {
+        wait_for_image(&app, &path, 1).await;
+
+        app.dispatch_action(Action::Trash);
+        let start = std::time::Instant::now();
+        while !matches!(*app.media.borrow(), MediaState::Empty)
+            || !app.operations.borrow().has_undo()
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "trash did not settle"
+            );
+            glib::timeout_future(Duration::from_millis(5)).await;
+        }
+        assert!(!path.exists());
+
+        // Toast disappears at 5 s while Undo remains active for 60 s.
+        app.hide_toast();
+        assert!(!app.toast_revealer.reveals_child());
+        assert!(app.undo_action.is_enabled());
+
+        // Recreate a different file at the original path and attempt Undo.
+        std::fs::write(&path, b"recreated").unwrap();
+        app.dispatch_action(Action::Undo);
+        let start = std::time::Instant::now();
+        while !app.toast_revealer.reveals_child() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "restore error toast missing"
+            );
+            glib::timeout_future(Duration::from_millis(5)).await;
+        }
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"recreated");
+        assert!(!app.operations.borrow().has_undo());
+        assert!(!app.undo_action.is_enabled());
+        assert!(
+            app.toast_label
+                .text()
+                .contains("Another file already exists at the original location.")
+        );
+
+        app.shutdown();
+    });
+    app.win.destroy();
+}

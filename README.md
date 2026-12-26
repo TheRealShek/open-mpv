@@ -27,8 +27,9 @@ the way until you move the pointer or press `Tab`.
 - **Safe file handling:** viewing and Quick Markup never touch source files.
   Rotate Save writes atomically (lossless for JPEG), preserves owner,
   permissions, access time, and `user.*` xattrs, and aborts if it detects a
-  source change before replacement. Trash Undo, when available, restores the
-  exact entry moved and won't overwrite a recreated file. See
+  source change before replacement. Trash Undo, when available, stays usable
+  for 60 seconds via `Ctrl+Z` or the menu, restores the exact entry moved, and
+  won't overwrite a recreated file. See
   [CONTRIBUTING.md](CONTRIBUTING.md#safety-rules-and-limits) for the exact
   guarantees.
 - **Quick Markup:** draw boxes and arrows on a still image and copy the result

@@ -1816,6 +1816,7 @@ fn viewer_menu_models(
         Some(&Action::Help.detailed_name()),
     );
     let trash = gio::Menu::new();
+    trash.append(Some("Undo"), Some(&Action::Undo.detailed_name()));
     trash.append(Some("Move to Trash"), Some(&Action::Trash.detailed_name()));
 
     let more = gio::Menu::new();
@@ -2005,6 +2006,7 @@ mod tests {
                 "View",
                 "Navigate",
                 "Keyboard Shortcuts",
+                "Undo",
                 "Move to Trash",
             ]
         );
@@ -2024,7 +2026,8 @@ mod tests {
             (0, Action::OpenFile),
             (1, Action::OpenFolder),
             (5, Action::Help),
-            (6, Action::Trash),
+            (6, Action::Undo),
+            (7, Action::Trash),
         ] {
             assert_eq!(
                 rows[index].1.as_deref(),
